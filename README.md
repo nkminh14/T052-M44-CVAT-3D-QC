@@ -1,265 +1,249 @@
-[![CVAT Community header](site/content/en/images/cvat_github_header.webp)](https://app.cvat.ai)
-# CVAT: Computer Vision Annotation Tool
+# T052 · M44 — Tích hợp Công cụ Kiểm tra Nhất quán Nhãn Cuboid 2D–3D vào CVAT
 
-[![Release][release-img]][release-url]
-[![GitHub stars][stars-img]][stars-url]
-[![License][license-img]][license-url]
-[![CI][ci-img]][ci-url]
-[![server pulls][docker-server-pulls-img]][docker-server-image-url]
-[![ui pulls][docker-ui-pulls-img]][docker-ui-image-url]
-[![CVAT Online][online-img]][online-url]
-[![CVAT Enterprise][enterprise-img]][enterprise-url]
-[![Status][status-img]][status-url]
-[![Discord][discord-img]][discord-url]
-[![Docs][docs-img]][docs-url]
+> **Nhóm thực hiện:** Nhóm **T052**  
+> **Đề tài:** **M44 — 2D–3D Cuboid Consistency Checker & Full-Task QC trong CVAT**  
+> **Nền tảng tích hợp:** [CVAT Community v2.74.1](https://github.com/cvat-ai/cvat) (`cvat-ui` & `cvat-canvas3d`)  
+> **Chuẩn thuật toán đối chiếu:** [`M44-Cuboid-QC-Batch.html`](./M44-Cuboid-QC-Batch.html)
 
-[Website](https://www.cvat.ai/) ·
-[Docs](https://docs.cvat.ai/docs/) ·
-[Changelog](https://www.cvat.ai/resources/changelog) ·
-[Tutorials](https://www.cvat.ai/resources/videos) ·
-[Academy](https://www.cvat.ai/resources/academy) ·
-[Blog](https://www.cvat.ai/resources/blog)
+---
 
-## What is CVAT Community?
+## Mục lục
 
-**CVAT Community** is the free, self-hosted open-source edition of [CVAT](https://www.cvat.ai/) — one of
-the most widely used data annotation platforms for building high-quality visual datasets for
-computer vision and visual AI.
-Since 2018, CVAT has become one of the best-known data annotation tools in computer vision, with a
-large open-source community, millions of Docker pulls, and broad adoption across research and
-production AI teams.
+1. [Mục tiêu đề bài & Bài toán giải quyết](#1-mục-tiêu-đề-bài--bài-toán-giải-quyết)
+2. [Tính năng chính đã tích hợp](#2-tính-năng-chính-đã-tích-hợp)
+3. [Thuật toán chuẩn M44 & Các chỉ số đầu ra (Baseline → Pilot)](#3-thuật-toán-chuẩn-m44--các-chỉ-số-đầu-ra-baseline--pilot)
+4. [Kiến trúc & Cấu trúc mã nguồn](#4-kiến-trúc--cấu-trúc-mã-nguồn)
+5. [Hướng dẫn Cài đặt & Khởi chạy (Setup từ đầu với Docker)](#5-hướng-dẫn-cài-đặt--khởi-chạy-setup-từ-đầu-với-docker)
+6. [Hướng dẫn Tạo Task 3D & Cách Sử dụng](#6-hướng-dẫn-tạo-task-3d--cách-sử-dụng)
+7. [Chạy Kiểm chứng Thuật toán Tự động (Parity Verification)](#7-chạy-kiểm-chứng-thuật-toán-tự-động-parity-verification)
+8. [Xử lý sự cố thường gặp (Troubleshooting)](#8-xử-lý-sự-cố-thường-gặp-troubleshooting)
 
-CVAT Community supports image, video, and 3D annotation, dataset management, team collaboration, cloud storage
-integration, developer-friendly SDKs and APIs, and gives your team full control over your data
-and annotation infrastructure.
-The platform serves as the foundation of
-[CVAT Online](https://www.cvat.ai/pricing/cvat-online) and
-[CVAT Enterprise](https://www.cvat.ai/enterprise), and is actively maintained by the CVAT engineering team.
+---
 
-Why teams choose CVAT Community:
+## 1. Mục tiêu đề bài & Bài toán giải quyết
 
-- **Own your data:** Run entirely within your own infrastructure. No data leaves your environment.
-- **AI-powered annotation:** Connect your own ML models for detection, segmentation, and tracking to speed up labeling.
-- **Team collaboration:** Multi-user and multi-organization support with roles, task assignments,
-  and review workflows.
-- **MIT-licensed core:** Use, modify, and distribute CVAT Community under the permissive MIT License. Some serverless
-assets and dependencies may have separate licenses.
-- **Production-grade:** The foundation of all CVAT commercial products — battle-tested at scale.
-- **True open-source:** Transparent development, active community, on GitHub since 2018.
+Trong quy trình gán nhãn dữ liệu xe tự hành đa cảm biến (**LiDAR 3D + Camera 2D**, tiêu biểu là chuẩn **KITTI**), người gán nhãn thao tác dựng hộp 3D (`Cuboid`) trên đám mây điểm LiDAR nhưng rất dễ gặp các lỗi khó phát hiện nếu chỉ nhìn trên không gian 3D:
 
-This repository contains the source code and deployment assets for CVAT Community.
+- Hộp 3D bị dịch vị trí, sai kích thước (`L, W, H`) hoặc đặt lệch góc quay khiến hình chiếu lên ảnh camera không khớp với thân xe thực tế.
+- Bỏ sót xe có xuất hiện trên camera (`missing box`) hoặc gán nhầm/thừa hộp ngoài vùng hợp lệ.
+- Hộp 3D bị xoay ngược hướng đầu xe `180°` (vẫn bao điểm 3D và cho bbox 2D gần giống nhưng sai hướng chuyển động).
+- Quy trình kiểm tra chất lượng (QC) rời rạc trước đây buộc người dùng phải **xuất JSON thủ công** từ CVAT, nhập từng frame vào trang HTML độc lập, rồi tự tìm lại frame/ID bên CVAT để sửa.
 
-For a fully managed setup, annotation services, or enterprise features, see
-[CVAT Online](https://www.cvat.ai/pricing/cvat-online),
-[CVAT Enterprise](https://www.cvat.ai/enterprise) and
-[CVAT Labeling Services](https://www.cvat.ai/annotation-services).
+**Mục tiêu của dự án Nhóm T052:**
 
-## Getting Started
+1. **Hiển thị trực tiếp hình chiếu 3D → 2D khi đang gán nhãn LiDAR:** Không cần bấm nút kiểm tra hay xuất file, ngay khi vẽ và chỉnh sửa hộp trên màn hình LiDAR chính, khung dây hình chiếu 3D hiển thị và cập nhật theo thời gian thực ngay trên ô Camera 2D của CVAT.
+2. **Tích hợp nút “Kiểm tra M44” quét tự động toàn bộ Task:** Người duyệt chỉ cần tải bộ nhãn mẫu (`label_2`) của tất cả các frame lên một lần (file `.zip`, nhiều file `.txt` hoặc chọn cả thư mục), hệ thống tự khớp theo tên frame thực tế, quét toàn bộ Task, chỉ rõ **Frame nào và Box nào cần sửa**, và cho phép **bấm 1 chạm nhảy xuyên frame** tới đúng cuboid trên LiDAR để sửa ngay.
+3. **Bảo toàn 100% thuật toán hình học chuẩn M44 & Mở rộng báo cáo `Baseline → Pilot`:** Giữ nguyên tuyệt đối công thức, hằng số, dấu so sánh và thời điểm làm tròn của [`M44-Cuboid-QC-Batch.html`](./M44-Cuboid-QC-Batch.html), đồng thời cung cấp đầy đủ đầu ra **Visualization + Consistency Score**, **Reprojection Error (`Mean / Median / P90`)** và **Mismatch Recall (`Baseline → Pilot`)**.
 
-> 💡 Want to explore CVAT before deploying anything?
-> **[Try CVAT Online (Free plan)](https://app.cvat.ai)** directly in your browser.
-> Feature availability and usage limits vary by plan; see
-> [CVAT Online pricing](https://www.cvat.ai/pricing/cvat-online) for details.
+---
 
-### Installation
+## 2. Tính năng chính đã tích hợp
 
-**Prerequisites:**
+### A. Chiếu trực tiếp LiDAR 3D → Camera 2D theo thời gian thực (Zero-Click Live Projection)
+- **Tự động kích hoạt khi mở Job 3D:** Mọi cuboid đang hiển thị trên màn hình LiDAR (`Car`, `Pedestrian`, …) đều được chiếu trực tiếp lên ô Camera 2D (`ContextImage`) theo đúng màu nhãn CVAT kèm `#ID` và tên nhãn.
+- **Khung xem trước khi đang rê chuột vẽ hộp mới:** Ngay khi chọn công cụ vẽ cuboid (`N`) và di chuyển chuột trên đám mây điểm LiDAR, một khung dây nét đứt xem trước xuất hiện đồng thời trên ảnh Camera 2D.
+- **Đồng bộ 60fps khi chỉnh hộp:** Khi kéo dịch chuyển, xoay hoặc thay đổi kích thước cuboid ở các khung `Top / Side / Front`, khung dây trên Camera 2D co giãn và xoay theo tức thời qua sự kiện `canvas.liveupdate`.
+- **Tương tác hai chiều:** Bấm trực tiếp vào một hộp chiếu trên ô Camera 2D sẽ tự động chọn và zoom hội tụ camera LiDAR 3D vào đúng hộp đó. Thanh tiêu đề ô Camera 2D có nút `3D` (ẩn/hiện khung chiếu) và `Calib` (nạp ma trận `calib.txt` riêng nếu khác chuẩn KITTI mặc định).
 
-- [Docker Engine](https://docs.docker.com/engine/install/)
-- [Docker Compose](https://docs.docker.com/compose/install/)
-- [Git](https://git-scm.com/)
+### B. Kiểm tra M44 & Báo cáo Chất lượng Toàn Task
+- **Nạp mẫu toàn Task trong 1 thao tác:** Hỗ trợ chọn trực tiếp file nén `.zip` (giải nén thuần TypeScript trên trình duyệt), chọn hàng loạt file `.txt` hoặc chọn cả thư mục KITTI (`label_2` / `calib` / `image_2`).
+- **Tự động khớp tên frame thực tế & Quét toàn Task:** Tự trích mã frame gốc từ đường dẫn file 3D của CVAT (ví dụ `velodyne_points/data/000008.pcd` → `000008`) để ghép đúng `label_2/000008.txt` và `calib/000008.txt` trên toàn bộ các frame của Task (hỗ trợ cả các frame nội suy của `Track` 3D).
+- **Danh sách “Box cần sửa toàn Task” & Nhảy xuyên Frame 1 chạm:**
+  - Hiển thị dải chip trạng thái từng frame (`Đạt` / `N cần sửa`).
+  - Tab mặc định **`Box cần sửa toàn Task`** gom toàn bộ các hộp bị lệch, mơ hồ, hộp thừa, xe mẫu thiếu hộp và hộp ngược hướng `180°` từ mọi frame về một bảng duy nhất kèm cột **Chỉ dẫn sửa**.
+  - Bấm vào bất kỳ dòng lỗi nào (kể cả ở frame khác) sẽ **tự động chuyển CVAT tới frame đó, chọn đúng cuboid, bật khung sửa `Top / Side / Front` và hội tụ camera LiDAR vào hộp cần sửa**. Khi chỉnh xong, điểm số và báo cáo toàn Task tự cập nhật tức thời.
+- **Xuất dữ liệu báo cáo:** Hỗ trợ xuất **CSV toàn Task** (`.csv`) và **Báo cáo tổng hợp Baseline → Pilot** (`.md`).
 
-> 💡 CVAT is primarily tested with Chromium-based browsers (Google Chrome, Microsoft Edge).
-> Firefox may work with some caveats; Safari/WebKit is not supported.
+---
 
-**1. Start the default stack**
+## 3. Thuật toán chuẩn M44 & Các chỉ số đầu ra (Baseline → Pilot)
 
-Clone the repository and launch the services.
+### 3.1. Giữ nguyên 100% thuật toán cốt lõi từ `M44-Cuboid-QC-Batch.html`
+1. **Dựng 8 đỉnh & Phép chiếu:**
+   - Từ `[x, y, z, rx, ry, rz, l, w, h]` trong hệ Velodyne, dựng 8 đỉnh cục bộ `(±l/2, ±w/2, ±h/2)`, nhân ma trận xoay Euler `R(rx, ry, rz)`.
+   - Chuyển hệ tọa độ theo đúng thứ tự: `Tr_velo_to_cam → R0_rect → P2`.
+   - Cắt các cạnh giao mặt phẳng độ sâu gần tại `d = 0.1 m` (loại cạnh có `max(dA, dB) < 0.1`, nội suy tuyến tính cạnh cắt qua `0.1`), chiếu phối cảnh `[u/d, v/d]` và giới hạn (`clip`) bbox bao ngoài trong kích thước ảnh `[0, w] × [0, h]`.
+2. **Đổi tâm xe tham chiếu KITTI (`label_2`):**
+   - Lọc lớp `Car`, giữ mã đối tượng `K{số_dòng}` theo đúng số dòng gốc trong `label_2`.
+   - Đổi tâm đáy KITTI sang tâm hình học 3D trong hệ camera: `center = [x, y - h/2, z]`.
+3. **Ghép cặp 2D–3D & Xếp hạng ứng viên:**
+   - Cổng khoảng cách tâm 3D: `gate = max(1.5, 0.65 × length_ref)`, chỉ nhận ứng viên có `m <= gate`.
+   - Điểm xếp hạng ghép xe: `rank = 0.75 × max(0, 1 − m / gate) + 0.25 × IoU`.
+   - Kiểm tra xung đột & mơ hồ: gắn trạng thái **`Mơ hồ · cần duyệt`** nếu có xe khác có `IoU > 0.25` đồng thời `IoU > best.IoU + 0.15`, hoặc chênh lệch `rank` với ứng viên thứ hai / cuboid cạnh tranh `< 0.12`.
+4. **Chấm điểm hiển thị & Kết luận (chỉ làm tròn khi hiển thị):**
+   - **Consistency Score (Điểm hiển thị):** `100 × IoU`.
+   - Độ lệch tâm 2D chuẩn hóa: `norm = center_px / đường_chéo_bbox_mẫu`.
+   - **`Đạt`** khi đồng thời `IoU >= 0.6` **và** `norm <= 0.2`; ngược lại là **`Cảnh báo lệch`**. Các trường hợp khác giữ nguyên tên trạng thái: **`Ngoài ảnh`**, **`Chưa xác định xe`**, **`Mơ hồ · cần duyệt`**, **`Chưa có cặp xác nhận`**.
 
-```bash
-git clone https://github.com/cvat-ai/cvat
-cd cvat
+### 3.2. Nhóm chỉ số báo cáo mở rộng (Đầu ra & Baseline → Pilot)
 
-# Optional: set your IP or domain
-# export CVAT_HOST=your-ip-or-domain
+| Nhóm tiêu chí | Chỉ số đo trong báo cáo M44 | Ý nghĩa |
+|---|---|---|
+| **Đầu ra chính** | **Visualization + Consistency Score** | Vẽ chồng trực tiếp khung dây 3D & bbox mẫu trên Camera 2D; thống kê `Mean / Median / Min` của `100 × IoU`, `IoU 2D` và **`BEV IoU 3D`** (IoU mặt bằng 3D có hướng). |
+| **Reprojection Error** | **Reprojection Error 8 đỉnh (`px`)** & **Sai lệch 4 biên (`px`)** | Khoảng cách pixel Euclid trung bình của 8 đỉnh chiếu 3D cuboid so với 8 đỉnh chiếu hộp 3D mẫu KITTI (`Mean / Median / P90`), kèm `mean_edge_error_px` của 4 biên và lệch tâm 2D/3D. |
+| **Mismatch Recall (Task)** | **`TP / (TP + FN)`**, `Precision`, `F1`, `Review Rate` | Tỷ lệ lỗi sai lệch 3D thực tế (so với hộp 3D mẫu KITTI / hộp thiếu / hộp thừa) được M44 phát hiện và gắn cờ cảnh báo trên Task hiện tại. |
+| **Baseline → Pilot** | **Random 10% (`10.0%`) / Naive `IoU<0.5` → Pilot M44** | Tự động đánh giá trên tập biến thể lỗi có kiểm soát (`dịch ngang ±0.65m, ±1.1m, scale 0.68×–1.35×` trên các xe mẫu của Task) để đo mức cải thiện phát hiện lỗi từ Baseline lên Pilot M44. |
 
-docker compose up -d
+---
+
+## 4. Kiến trúc & Cấu trúc mã nguồn
+
+```mermaid
+flowchart LR
+    subgraph CVAT_3D["Không gian gán nhãn 3D (CVAT)"]
+        Lidar["Canvas3D (LiDAR)\ncanvas.liveupdate / drawpreview"]
+        Redux["Redux Annotation State\n(ObjectState, Frame, Meta)"]
+        Cam2D["ContextImage (Camera 2D)\nChiếu trực tiếp 60fps"]
+        TopBar["Nút 'Kiểm tra M44'\n(Top Bar 3D)"]
+    end
+
+    subgraph M44_Engine["Mô-đun M44 (TypeScript)"]
+        Core["m44-cuboid-qc.ts\nproject / metric / assess\nReproj 8pt / BEV 3D / Recall"]
+        Store["m44-store.ts & m44-zip.ts\nGiải nén .zip & Ghép mã frame KITTI"]
+        Panel["m44-qc-panel.tsx\nQuét toàn Task & Nhảy xuyên Frame"]
+    end
+
+    Lidar --> Store
+    Redux --> Cam2D
+    Redux --> Panel
+    Store --> Cam2D
+    TopBar --> Panel
+    Store --> Panel
+    Core --> Cam2D
+    Core --> Panel
+    Panel -- "1-click changeFrame + focus" --> Lidar
 ```
 
-**2. Create an admin account**
+### Các tệp đã thêm mới và chỉnh sửa
 
+| Đường dẫn tệp | Vai trò |
+|---|---|
+| [`M44-Cuboid-QC-Batch.html`](./M44-Cuboid-QC-Batch.html) | File chuẩn gốc của nhóm (giữ nguyên 100% để đối chiếu thuật toán). |
+| [`cvat-ui/src/utils/m44-cuboid-qc.ts`](./cvat-ui/src/utils/m44-cuboid-qc.ts) | Nhân thuật toán M44 bằng TypeScript (`project`, `metric`, `assess`, đọc `calib`/`label_2`, tính `Reprojection Error 8 đỉnh`, `BEV IoU 3D`, `Mismatch Recall` và xuất CSV/Markdown). |
+| [`cvat-ui/src/utils/m44-zip.ts`](./cvat-ui/src/utils/m44-zip.ts) | Bộ đọc và giải nén trực tiếp tệp `.zip` trên trình duyệt thuần TypeScript (`DecompressionStream`). |
+| [`cvat-ui/src/utils/m44-store.ts`](./cvat-ui/src/utils/m44-store.ts) | Kho lưu trữ phiên M44, quản lý calib mặc định/riêng và khớp tệp mẫu theo mã frame KITTI thực tế. |
+| [`cvat-ui/src/components/annotation-page/standard3D-workspace/m44-qc-panel.tsx`](./cvat-ui/src/components/annotation-page/standard3D-workspace/m44-qc-panel.tsx) | Giao diện bảng Kiểm tra & Báo cáo toàn Task, quét đa frame tự động và điều hướng nhảy xuyên frame tới cuboid lỗi. |
+| [`cvat-ui/src/components/annotation-page/standard3D-workspace/m44-qc-panel.scss`](./cvat-ui/src/components/annotation-page/standard3D-workspace/m44-qc-panel.scss) | Định dạng giao diện cho bảng M44, thẻ KPI, chip frame và nút thanh công cụ. |
+| [`cvat-canvas3d/src/typescript/canvas3dView.ts`](./cvat-canvas3d/src/typescript/canvas3dView.ts) | Phát sự kiện `canvas.liveupdate` khi kéo/xoay/resize hộp 3D và `canvas.drawpreview` khi rê chuột đặt hộp mới. |
+| [`cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx`](./cvat-ui/src/components/annotation-page/canvas/views/context-image/context-image.tsx) | Vẽ khung chiếu 3D trực tiếp lên ô Camera 2D ngay khi gán nhãn LiDAR và hỗ trợ bấm chọn hộp từ ảnh 2D. |
+| [`cvat-ui/src/components/annotation-page/top-bar/right-group.tsx`](./cvat-ui/src/components/annotation-page/top-bar/right-group.tsx) | Bổ sung nút **“Kiểm tra M44”** trên thanh công cụ của các Job 3D. |
+| [`cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx`](./cvat-ui/src/components/annotation-page/standard3D-workspace/standard3D-workspace.tsx) | Gắn `M44QCPanel` vào không gian làm việc 3D của CVAT. |
+| [`dev/verify_m44_parity.mjs`](./dev/verify_m44_parity.mjs) | Script kiểm thử tự động đối chiếu từng kết quả số học và trường hợp biên giữa HTML gốc và TypeScript. |
+| [`m44_data/`](./m44_data/) | Bộ dữ liệu KITTI mẫu đi kèm (`000008`, `000010`), gói zip tạo nhanh Task 3D [`M44_KITTI_3D_task.zip`](./m44_data/M44_KITTI_3D_task.zip) và nhãn mẫu `job43.json`. |
+
+---
+
+## 5. Hướng dẫn Cài đặt & Khởi chạy (Setup từ đầu với Docker)
+
+### 5.1. Yêu cầu hệ thống
+- **Docker Desktop** (Windows / macOS) hoặc **Docker Engine + Docker Compose v2** (Ubuntu / Linux).
+- RAM trống tối thiểu **8 GB**, ổ cứng trống khoảng **10 GB**.
+- *(Tùy chọn)* **Node.js >= 22.6 / 24+** nếu muốn chạy script kiểm chứng thuật toán độc lập trên máy host.
+
+### 5.2. Cài đặt và chạy mới hoàn toàn
+
+**Bước 1 — Clone mã nguồn:**
 ```bash
-docker exec -it cvat_server bash -ic 'python3 ~/manage.py createsuperuser'
+git clone https://github.com/nkminh14/T052-M44-CVAT-3D-QC.git
+cd T052-M44-CVAT-3D-QC
 ```
 
-See the [Installation Guide](https://docs.cvat.ai/docs/administration/community/basics/installation/) for full
-instructions and OS-specific setup.
+**Bước 2 — Build giao diện `cvat_ui` tích hợp M44 và khởi chạy cụm dịch vụ CVAT:**
 
-**3. Sign in and start labeling**
+Cách nhanh nhất (dùng image backend chính thức `cvat/server:v2.74.1` và chỉ build lại giao diện `cvat_ui` chứa M44, tiết kiệm thời gian build backend):
+```bash
+docker build -f Dockerfile.ui -t cvat/ui:v2.74.1 .
+docker compose -f docker-compose.yml up -d
+```
+*(Hoặc nếu muốn build toàn bộ cả server lẫn UI từ mã nguồn: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`).*
 
-- Open [http://localhost:8080](http://localhost:8080) (or your `CVAT_HOST`) in your browser.
-- Log in with your superuser account.
-- Create a project or task, upload your data (images, videos, or point clouds), and define labels to start annotating.
+**Bước 3 — Tạo tài khoản quản trị viên (chỉ cần làm ở lần chạy đầu tiên):**
+```bash
+docker exec -it cvat_server bash -ic "python3 ~/manage.py createsuperuser"
+```
+Nhập `username`, `email` và `password` theo hướng dẫn trên màn hình.
 
-Learn more about annotation tools and workflows in the [CVAT Documentation](https://docs.cvat.ai/docs/) or
-take our free course – [CVAT Academy](https://www.cvat.ai/resources/academy).
+**Bước 4 — Truy cập giao diện:**
+- Mở trình duyệt (khuyến nghị Google Chrome / Edge) tại: **`http://localhost:8080`**
+- Đăng nhập bằng tài khoản vừa tạo.
 
-_For alternative deployments (AWS, Kubernetes, external PostgreSQL, backups, upgrades), see the [Deployment Guides](https://docs.cvat.ai/docs/administration/community/advanced/)._
+### 5.3. Lệnh cập nhật nhanh khi chỉnh sửa thêm giao diện Frontend
+Khi sửa mã nguồn trong `cvat-ui/` hoặc `cvat-canvas3d/`, chỉ cần chạy 2 lệnh sau để cập nhật giao diện mà không ảnh hưởng dữ liệu đang có:
+```bash
+docker build -f Dockerfile.ui -t cvat/ui:v2.74.1 .
+docker compose -f docker-compose.yml up -d --no-deps --force-recreate cvat_ui
+```
+Sau đó bấm **`Ctrl + Shift + R`** trên trình duyệt để nạp gói bundle mới.
 
-## Key Capabilities
+---
 
-- **[Manual & Auto-labeling](https://docs.cvat.ai/docs/annotation/manual-annotation/):** Annotate images, videos, and
-  3D point clouds with bounding boxes, polygons, masks, keypoints, cuboids, tags, and more. Speed up labeling
-  by connecting your own models for automatic annotation.
-- **[Task Management](https://docs.cvat.ai/docs/workspace/):** Organize datasets into projects, split them into tasks
-  and jobs, assign work to annotators, and track progress in real time.
-- **[Collaboration](https://docs.cvat.ai/docs/account_management/user-roles/):** Create organizations, invite teammates,
-  assign roles, and collaborate on annotations with comments and issues.
-- **[Quality Control](https://docs.cvat.ai/docs/qa-analytics/manual-qa/):** Review annotations, flag issues, compare
-  results across annotators with consensus, and run Ground Truth and Honeypot checks through the server API.
-- **[Analytics](https://docs.cvat.ai/docs/administration/community/advanced/analytics/):** Monitor user activity,
-  working time by job, events, and server logs with Grafana dashboards.
-- **[Data Ops & Integrations](https://docs.cvat.ai/docs/dataset_management/export-datasets/):** Export/import in 20+
-  formats (COCO, YOLO, Pascal VOC, KITTI, etc.), connect to cloud storage (S3, Azure, Google Cloud), and automate
-  via REST API and Python SDK.
+## 6. Hướng dẫn Tạo Task 3D & Cách Sử dụng
 
-Advanced capabilities such as advanced project analytics, quality control UI, built-in auto-labeling with SAM 2
- and SAM 3, AI agents, SSO, and more are available in [CVAT Online](https://www.cvat.ai/pricing/cvat-online)
- paid plans (Solo, Team) and [CVAT Enterprise](https://www.cvat.ai/enterprise).
+### 6.1. Tạo nhanh Task 3D KITTI mẫu (có sẵn trong repo)
+Trong thư mục [`m44_data/`](./m44_data/) đã đóng gói sẵn tệp [`m44_data/M44_KITTI_3D_task.zip`](./m44_data/M44_KITTI_3D_task.zip) gồm 2 frame KITTI thực tế (`000008` và `000010`) kèm ảnh camera `IMAGE_02`:
 
-## Developer Tools
+1. Trên CVAT (`http://localhost:8080`), vào **Tasks** → bấm dấu **`+`** → **Create a new task**.
+2. Đặt tên Task (ví dụ `M44-KITTI-Demo`), thêm nhãn **`Car`** (kiểu hình dạng chọn **Cuboid** hoặc **Any**).
+3. Ở mục **Select files**, chọn tệp **`m44_data/M44_KITTI_3D_task.zip`**.
+4. Bấm **Submit & Open**, đợi CVAT xử lý xong dữ liệu rồi bấm mở **Job**.
 
-CVAT is designed for automation. Beyond the Web UI, you can integrate it into your pipelines using:
+> **Chuẩn đóng gói khi tự tạo Task 3D từ dữ liệu KITTI của riêng bạn:**  
+> Để CVAT tự động nhận diện đám mây điểm 3D kèm ảnh Camera 2D cùng frame, hãy nén `.zip` theo một trong hai cấu trúc:
+> ```text
+> # Cấu trúc 1 (KITTI Raw — nhận trực tiếp file .bin của Velodyne):
+> velodyne_points/data/000008.bin
+> IMAGE_02/data/000008.png
+>
+> # Cấu trúc 2 (Supervisely Point Cloud — dùng file .pcd):
+> pointcloud/000008.pcd
+> related_images/000008_pcd/000008.png
+> ```
 
-- [Python SDK](https://docs.cvat.ai/docs/api_sdk/sdk/): install with `pip install cvat-sdk` and automate task creation,
-uploads, and exports from Python.
-- [Command line tool](https://docs.cvat.ai/docs/api_sdk/cli/): install with `pip install cvat-cli`
-and script common CVAT workflows from the terminal.
-- [REST API](https://docs.cvat.ai/docs/api_sdk/api/): full programmatic control over CVAT.
+### 6.2. Bước 1 — Gán nhãn LiDAR với hình chiếu 2D trực tiếp (không cần mở M44)
+1. Mở Job 3D ở chế độ **Standard 3D**.
+2. Chọn công cụ **Draw new cuboid** ở thanh bên trái (hoặc phím tắt `N`), di chuột lên đám mây điểm LiDAR và nhấp đúp để đặt hộp lên ô tô.
+3. Quan sát **ô Camera 2D bên phải**: khung dây hình chiếu 3D của hộp xuất hiện ngay lập tức.
+4. Tinh chỉnh vị trí, góc xoay và kích thước ở 3 khung chiếu trực giao **`Top / Side / Front`** bên dưới — khung dây trên Camera 2D sẽ chuyển động theo trực tiếp giúp căn chỉnh khớp thân xe dễ dàng.
+5. *(Tùy chọn)* Nếu bộ dữ liệu dùng ma trận hiệu chuẩn khác chuẩn KITTI mặc định, bấm nút nhỏ **`Calib`** ngay trên thanh tiêu đề của ô Camera 2D để nạp tệp `calib.txt`.
 
-## Data and Formats
+### 6.3. Bước 2 — Kiểm tra độ khớp toàn Task với “Kiểm tra M44”
+1. Sau khi gán nhãn xong, bấm nút **“Kiểm tra M44”** trên thanh công cụ góc phải trên cùng.
+2. Bấm **“Tải mẫu label toàn Task (.zip / nhiều .txt)”** (hoặc **“Chọn thư mục mẫu”** và trỏ tới thư mục [`m44_data/kitti/label_2`](./m44_data/kitti/label_2) hoặc [`m44_data/kitti`](./m44_data/kitti)).
+3. Hệ thống lập tức:
+   - Quét toàn bộ các frame của Task và vẽ chồng các bbox `Car` mẫu (nét đứt xanh lá `K1, K2…`) lên ảnh Camera 2D.
+   - Hiển thị **4 thẻ tổng hợp**: `Consistency Score`, `Reprojection Error (8 đỉnh & 4 biên: Mean / Median / P90)`, `Mismatch Recall (Baseline → Pilot)` và `Frame & Box Cần Sửa Toàn Task`.
+   - Liệt kê toàn bộ các hộp lệch, mơ hồ, thừa, thiếu hoặc ngược hướng `180°` trong tab **`Box cần sửa toàn Task`**.
+4. **Sửa lỗi nhanh:** Bấm trực tiếp vào bất kỳ dòng cảnh báo nào trong bảng → CVAT tự nhảy tới đúng frame đó, chọn và zoom thẳng vào cuboid cần sửa. Sau khi sửa xong, bấm **“Tải CSV toàn Task”** hoặc **“Tải Báo cáo (.md)”** để lưu kết quả nghiệm thu.
 
-CVAT Community supports image, video, and 3D (point cloud) annotation workflows. You can move data in and out using 20+
-industry-standard formats: CVAT (XML), COCO (JSON), YOLO (TXT), Ultralytics YOLO (TXT/YAML), Pascal VOC (XML),
-KITTI (TXT), MOT (TXT), and more.
+---
 
-[Full list of supported formats.](https://docs.cvat.ai/docs/dataset_management/formats/)
+## 7. Chạy Kiểm chứng Thuật toán Tự động (Parity Verification)
 
-## ML and AI Models
-
-CVAT Community supports automatic annotation via pre-built serverless models powered by Nuclio,
-covering detection, segmentation, pose estimation, and tracking:
-
-| Model | Framework | Type |
-| --- | --- | --- |
-| [Segment Anything (SAM)](https://github.com/cvat-ai/cvat/tree/develop/serverless/pytorch/facebookresearch/sam/nuclio) | PyTorch | Interactor |
-| [Inside-Outside Guidance (IOG)](https://github.com/cvat-ai/cvat/tree/develop/serverless/pytorch/shiyinzhang/iog/nuclio) | PyTorch | Interactor |
-| [RetinaNet R101](https://github.com/cvat-ai/cvat/tree/develop/serverless/pytorch/facebookresearch/detectron2/retinanet_r101/nuclio) | PyTorch | Detector |
-| [HRNet32 Whole Body Pose](https://github.com/cvat-ai/cvat/tree/develop/serverless/pytorch/mmpose/hrnet32/nuclio) | PyTorch | Pose Estimation |
-| [TransT](https://github.com/cvat-ai/cvat/tree/develop/serverless/pytorch/dschoerk/transt/nuclio) | PyTorch | Tracker |
-| [YOLO v7](https://github.com/cvat-ai/cvat/tree/develop/serverless/onnx/WongKinYiu/yolov7/nuclio) | ONNX | Detector |
-| [Mask RCNN Inception ResNet v2](https://github.com/cvat-ai/cvat/tree/develop/serverless/openvino/omz/public/mask_rcnn_inception_resnet_v2_atrous_coco/nuclio) | OpenVINO | Detector |
-| [Face Detection 0205](https://github.com/cvat-ai/cvat/tree/develop/serverless/openvino/omz/intel/face-detection-0205/nuclio) | OpenVINO | Detector |
-| [Faster RCNN Inception v2](https://github.com/cvat-ai/cvat/tree/develop/serverless/tensorflow/faster_rcnn_inception_v2_coco/nuclio) | TensorFlow | Detector |
-
-To enable automatic annotation, add the serverless component to your deployment:
+Repo đi kèm script kiểm thử [`dev/verify_m44_parity.mjs`](./dev/verify_m44_parity.mjs) nạp trực tiếp khối `<script>` gốc từ [`M44-Cuboid-QC-Batch.html`](./M44-Cuboid-QC-Batch.html) vào môi trường ảo và đối chiếu từng con số với [`cvat-ui/src/utils/m44-cuboid-qc.ts`](./cvat-ui/src/utils/m44-cuboid-qc.ts):
 
 ```bash
-docker compose -f docker-compose.yml -f components/serverless/docker-compose.serverless.yml up -d
+node dev/verify_m44_parity.mjs
 ```
 
-This starts the serverless infrastructure. To make models available in CVAT, install `nuctl` and deploy
-the functions you need, for example SAM or YOLO, as described in the [Automatic Annotation Guide](https://docs.cvat.ai/docs/annotation/auto-annotation/automatic-annotation/).
+9 bộ kiểm tra tự động bao gồm:
+- Đối chiếu mẫu `demo` và mẫu dịch lệch của HTML gốc.
+- Đối chiếu bộ frame KITTI `1242 × 375` có trộn `Car`, `Pedestrian`, `DontCare`, hộp sau camera và hộp cắt mặt phẳng gần `0.1 m`.
+- Kiểm tra sát tại toàn bộ các điểm biên để chống lỗi đổi dấu so sánh (`d === 0.1` vs `< 0.1`; `m === gate` vs `> gate`; `IoU === 0.6` và `norm === 0.2`; làm tròn chỉ khi hiển thị với `IoU = 0.5999`; ngưỡng mơ hồ `IoU === 0.25`, `best.IoU + 0.15` và khoảng cách `rank === 0.12`).
+- Đối chiếu trực tiếp trên bộ dữ liệu thực tế của nhóm (`m44_data/kitti/000008` + `m44_data/job43.json`).
 
-## Which CVAT edition should I choose?
+---
 
-- **CVAT Online**: the fastest way to try CVAT and start labeling without deployment. Use it to evaluate CVAT in
-the browser, explore managed features, and move to cost-efficient paid plans when you need more capacity or team
-workflows.
-- **CVAT Community**: the MIT-licensed self-hosted edition for teams that want to run CVAT themselves, customize the
-stack, and control their infrastructure.
-- **CVAT Enterprise**: for organizations that need CVAT in their own cloud or internal environment, enterprise support,
-security controls such as SSO, paid platform features, and SLAs.
-- **Labeling Services**: for teams that want to outsource annotation work to CVAT.ai’s experienced labeling team instead
-of building an internal labeling operation. Customers get trial access to CVAT Online during the project.
+## 8. Xử lý sự cố thường gặp (Troubleshooting)
 
-For detailed plan limits and feature availability, see [CVAT Online pricing](https://www.cvat.ai/pricing/cvat-online),
- [CVAT Enterprise](https://www.cvat.ai/enterprise), and [Labeling Services](https://www.cvat.ai/annotation-services).
+- **Đã cập nhật container nhưng trình duyệt vẫn hiện giao diện cũ:**  
+  Bấm **`Ctrl + Shift + R`** (hoặc `Cmd + Shift + R` trên macOS) để xóa bộ nhớ đệm bundle JS cũ của trình duyệt.
+- **Lỗi `unix:///var/run/docker.sock: connect: no such file or directory` trên Windows / WSL:**  
+  Mở **Docker Desktop** → đảm bảo Engine đang ở trạng thái *Running*, chạy lệnh `docker compose` từ **PowerShell** tại thư mục repo (hoặc bật *Settings → Resources → WSL Integration* cho distro Ubuntu nếu chạy từ trong WSL).
+- **Truy cập CVAT từ máy khác trong mạng LAN / Server:**  
+  Đặt biến môi trường `CVAT_HOST=<địa-chỉ-IP-máy-chủ>` trước khi chạy `docker compose -f docker-compose.yml up -d`.
 
-## Support
+---
 
-- **Usage questions:** ask the community on [Discord](https://discord.com/invite/fNR3eXfk6C) or
-Stack Overflow with the `cvat` tag.
-- **Bugs and feature requests:** use [GitHub Issues](https://github.com/cvat-ai/cvat/issues).
-- **FAQ:** [Installation, upgrades, troubleshooting](https://docs.cvat.ai/docs/faq/).
+## Giấy phép (License)
 
-For dedicated support, SLAs, or advanced deployments, consider [CVAT Enterprise](https://www.cvat.ai/enterprise).
-
-## Contributing
-
-We welcome all contributions: bug reports, documentation fixes, integrations, and code.
-
-- If you'd like to contribute to CVAT, please refer to our
-  [contribution documentation](https://docs.cvat.ai/docs/contributing/).
-- For bug reports or feature requests, please use the [GitHub Issues](https://github.com/cvat-ai/cvat/issues) tracker.
-
-## Security
-
-- Please review our [Security Policy](https://github.com/cvat-ai/cvat/security/policy) before reporting vulnerabilities.
-- For sensitive issues, contact: [secure@cvat.ai](mailto:secure@cvat.ai).
-
-## License
-
-CVAT Community is released under the MIT License.
-
-- Code in `/serverless` is also MIT-licensed, but may use third-party assets under separate licenses (including
-  non-commercial). Review those licenses before use.
-- This software uses FFmpeg libraries under LGPL/GPL. See the Dockerfile and
-  [FFmpeg legal info](https://www.ffmpeg.org/legal.html) for details.
-
-## Additional Resources
-
-For the latest product releases, feature walkthroughs, and all things CVAT see:
-
-<table cellspacing="10" border="0"><tr>
-  <td><a href="https://www.cvat.ai/resources/blog"><img src="site/content/en/images/badge-blog.png" alt="CVAT Blog" height="120"/></a></td>
-  <td><a href="https://www.cvat.ai/resources/academy"><img src="site/content/en/images/badge-academy.png" alt="CVAT Academy" height="120"/></a></td>
-  <td><a href="https://www.cvat.ai/resources/case-studies"><img src="site/content/en/images/badge-case-studies.png" alt="Case Studies" height="120"/></a></td>
-  <td><a href="https://www.youtube.com/@cvat-ai"><img src="site/content/en/images/badge-youtube.png" alt="YouTube" height="120"/></a></td>
-  <td><a href="https://www.linkedin.com/company/cvat-ai"><img src="site/content/en/images/badge-linkedin.png" alt="LinkedIn" height="120"/></a></td>
-</tr></table>
-
-  <!-- Badges -->
-
-[ci-img]: https://github.com/cvat-ai/cvat/actions/workflows/main.yml/badge.svg?branch=develop
-[ci-url]: https://github.com/cvat-ai/cvat/actions
-
-[docs-img]: https://img.shields.io/badge/docs-docs.cvat.ai-blue?style=flat-square
-[docs-url]: https://docs.cvat.ai
-
-[online-img]: https://img.shields.io/badge/CVAT%20Online-app.cvat.ai-success?style=flat-square
-[online-url]: https://app.cvat.ai
-
-[release-img]: https://img.shields.io/github/v/release/cvat-ai/cvat?style=flat-square
-[release-url]: https://github.com/cvat-ai/cvat/releases
-
-[license-img]: https://img.shields.io/github/license/cvat-ai/cvat?style=flat-square
-[license-url]: https://github.com/cvat-ai/cvat/blob/develop/LICENSE
-
-[stars-img]: https://img.shields.io/github/stars/cvat-ai/cvat?style=flat-square
-[stars-url]: https://github.com/cvat-ai/cvat/stargazers
-
-[status-img]: https://uptime.betterstack.com/status-badges/v2/monitor/1yl3h.svg
-[status-url]: https://status.cvat.ai
-
-[enterprise-img]: https://img.shields.io/badge/CVAT%20Enterprise-cvat.ai-orange?style=flat-square
-[enterprise-url]: https://www.cvat.ai/enterprise
-
-[docker-server-pulls-img]: https://img.shields.io/docker/pulls/cvat/server.svg?style=flat-square&label=server%20pulls
-[docker-server-image-url]: https://hub.docker.com/r/cvat/server
-
-[docker-ui-pulls-img]: https://img.shields.io/docker/pulls/cvat/ui.svg?style=flat-square&label=UI%20pulls
-[docker-ui-image-url]: https://hub.docker.com/r/cvat/ui
-
-[discord-img]: https://img.shields.io/discord/1000789942802337834?label=discord
-[discord-url]: https://discord.gg/fNR3eXfk6C
+Dự án được phát triển dựa trên mã nguồn mở [CVAT Community](https://github.com/cvat-ai/cvat) theo giấy phép [MIT License](./LICENSE).

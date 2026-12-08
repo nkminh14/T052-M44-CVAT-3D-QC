@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="vi"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>M44 · Kiểm tra cuboid</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#edf1ed;color:#18342c;font:15px/1.45 "Segoe UI",sans-serif}main{max-width:1250px;margin:auto;padding:26px}header,.line{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}h1{font-size:clamp(26px,4vw,42px);letter-spacing:-.045em;margin:4px 0}h2{font-size:19px;margin:0 0 12px}header{border-bottom:2px solid #325848;padding-bottom:12px;margin-bottom:18px}small,.muted{color:#526b61}section,details{background:white;border:1px solid #cdd8d0;border-radius:10px;padding:16px;margin-bottom:14px}.layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:14px}canvas{display:block;width:100%;background:#253831;border-radius:5px}textarea{width:100%;height:142px;font:13px/1.5 Consolas,monospace;padding:10px;background:#f5f7f4;border:1px solid #aebdb4;border-radius:5px}button{border:1px solid #aebdb4;background:#fff;color:#17372b;cursor:pointer;padding:8px 12px;border-radius:5px;font-weight:600}button.main{background:#165941;color:white;border-color:#165941}button:disabled{opacity:.45;cursor:default}button:focus-visible,summary:focus-visible{outline:3px solid #318eb0}.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.badge{font:600 14px Consolas,monospace;background:#d9e9df;padding:6px 10px;border-radius:4px}.legend{margin:9px 0 0}.legend b:first-child{color:#a34d00}.legend b:last-child{color:#147040}summary{cursor:pointer;font-weight:650}input[type=file]{max-width:100%;display:block}label{font-weight:600}table{border-collapse:collapse;width:100%;white-space:nowrap}td,th{text-align:left;padding:8px;border-bottom:1px solid #dde4de}th{font-size:13px;color:#526b61}tr.sel{background:#eef6ef}.scroll{overflow-x:auto}p{margin:8px 0}.warn{color:#9d4309}.ok{color:#137247}.files{display:flex;flex-wrap:wrap;gap:12px;margin:12px 0}#error{color:#a12d21}button.link{border:0;padding:2px;color:#146a50;text-decoration:underline}@media(max-width:820px){.layout{grid-template-columns:1fr}main{padding:12px}}
+</style>
+<main><header><h1>Kiểm tra cuboid 2D–3D</h1><span class="badge" id="frame"></span></header>
+<details id="config"><summary>Cấu hình frame KITTI</summary><p>Chọn ba tệp cùng mã frame một lần. Lượt sau chỉ cần dán cuboid CVAT trong hệ Velodyne của frame này.</p>
+<div class="files"><label>Ảnh image_2<input type="file" id="photo" accept=".png"></label><label>Hiệu chuẩn calib<input type="file" id="cal" accept=".txt"></label><label>Nhãn label_2<input type="file" id="labels" accept=".txt"></label></div>
+<button id="load">Dùng frame này</button> <button id="demo">Về mẫu mô phỏng</button><p id="notice" role="status"></p></details>
+<div class="layout"><section><div class="line"><h2>Hình chiếu camera</h2><small id="dims"></small></div><canvas id="view"></canvas><p class="legend"><b>━ Cuboid CVAT</b>　 <b>┄ Bbox Car tham chiếu</b></p><p id="detail" class="muted"></p></section>
+<section><h2>Nhãn cuboid của cả frame</h2><label>File annotations JSON từ CVAT<input id="jobfile" type="file" accept=".json,application/json"></label>
+<p><label>Frame trong job CVAT <input id="jobframe" type="number" value="0" step="1" min="0" style="width:76px"></label></p>
+<p class="muted">Chọn file để chấm tất cả cuboid đã lưu ở frame này. Với track, chỉ dùng keyframe ghi rõ trong JSON. Hoặc dán nguyên JSON job, danh sách cuboid hay mảng points bên dưới.</p><textarea id="input" aria-label="Tọa độ cuboid" spellcheck="false"></textarea>
+<div class="actions"><button class="main" id="run">Kiểm tra toàn bộ</button><button id="example">Thử cuboid lệch</button></div><p role="alert" id="error"></p></section></div>
+<section><div class="line"><h2>Kết quả theo xe</h2><button id="download" disabled>Tải CSV</button><button class="main" id="portable">Lưu HTML kèm dữ liệu</button></div><p id="summary"></p><div class="scroll"><table><thead><tr><th>Cuboid</th><th>Xe tham chiếu</th><th>Điểm /100</th><th>IoU</th><th>Lệch tâm 2D</th><th>Lệch tâm 3D</th><th>Kết luận</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<details><summary>Cách kiểm tra và đọc điểm</summary><p>Tool dựng 8 đỉnh theo thứ tự xoay của script M44, đổi Velodyne sang camera bằng Tr_velo_to_cam và R0_rect rồi chiếu qua P2. Các cạnh được cắt ở độ sâu 0,1 m, hai bbox được giới hạn trong ảnh.</p><p>Để tìm đúng xe, tool so tâm 3D với tâm nhãn Car KITTI và kiểm tra toàn bộ bbox 2D cạnh tranh. Một cặp chỉ được nhận khi hai phía cùng chọn nhau và đủ tách biệt với ứng viên kế tiếp. Khi 2D và 3D chỉ sang hai xe khác nhau, tool yêu cầu xem lại. Đây là ghép theo hình học với nhãn KITTI có sẵn. Trang không chạy mô hình nhận diện ảnh.</p><p>Sau khi ghép, điểm nhất quán = 100 × IoU. Cảnh báo khi IoU &lt; 0,60 hoặc khoảng cách giữa hai tâm bbox vượt 20% đường chéo bbox tham chiếu. Các ngưỡng minh họa cần được đánh giá trên nhiều frame. Lệch tâm 2D đo bằng pixel, không phải sai số trung bình của 8 đỉnh.</p></details></main>
+<script type="application/json" id="session">null</script>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), cv=$('view'), ctx=cv.getContext('2d');
+const sample=[[12,2,-.75,0,0,.05,4,1.8,1.5],[18,-2,-.75,0,0,-.1,4.3,1.9,1.5]];
+const demo={name:'Mẫu mô phỏng',w:960,h:360,P2:[670,0,480,0,0,670,155,0,0,0,1,0],R0_rect:[1,0,0,0,1,0,0,0,1],Tr_velo_to_cam:[0,-1,0,0,0,0,-1,0,1,0,0,0],refs:[
+ {id:'K1',box:[290,156,428,252],center:[-2,.75,12],length:4},{id:'K2',box:[515,155,608,217],center:[2,.75,18],length:4.3}]};
+// Capture clean markup once. Remove any previous payload before making another copy.
+const slot = /(<script type="application\/json" id="session">)[\s\S]*?(<\/script>)/;
+const template = '<!doctype html>\n'+document.documentElement.outerHTML.replace(slot,'$1null$2');
+let framePack=null, annotationRevision=0;
+let scene=demo,results=[],selected=-1,revision=0;
+function mul(m,p){const n=m.length/3;return [0,1,2].map(i=>m[n*i]*p[0]+m[n*i+1]*p[1]+m[n*i+2]*p[2]+(n===4?m[n*i+3]:0))}
+function camera(p){return mul(scene.R0_rect,mul(scene.Tr_velo_to_cam,p))}
+function clip(b){return b.map((x,i)=>Math.max(0,Math.min(x,i%2?scene.h:scene.w)))}
+function area(b){return Math.max(0,b[2]-b[0])*Math.max(0,b[3]-b[1])}
+function project(p){
+ const [x,y,z,rx,ry,rz,l,w,h]=p,[a,b,c]=[rx,ry,rz].map(Math.cos),[s,t,u]=[rx,ry,rz].map(Math.sin);
+ const R=[b*c,-b*u,t,a*u+s*t*c,a*c-s*t*u,-s*b,s*u-a*t*c,s*c+a*t*u,a*b];
+ const pts=Array.from({length:8},(_,i)=>{const off=mul(R,[(i&4?1:-1)*l/2,(i&2?1:-1)*w/2,(i&1?1:-1)*h/2]);return mul(scene.P2,camera(off.map((v,j)=>v+p[j])))});
+ const lines=[];
+ for(let i=0;i<8;i++)for(const bit of [1,2,4]){const j=i^bit;if(j<i)continue;let A=pts[i],B=pts[j];if(Math.max(A[2],B[2])<.1)continue;
+ if(Math.min(A[2],B[2])<.1){const f=(.1-A[2])/(B[2]-A[2]),q=A.map((v,k)=>v+f*(B[k]-v));if(A[2]<.1)A=q;else B=q}
+ lines.push([A,B].map(([u,v,d])=>[u/d,v/d]))}
+ const xy=lines.flat(),xs=xy.map(v=>v[0]),ys=xy.map(v=>v[1]);
+ return {center:camera([x,y,z]),lines,box:xy.length?clip([Math.min(...xs),Math.min(...ys),Math.max(...xs),Math.max(...ys)]):[0,0,0,0]};
+}
+function metric(o,r){
+ const a=o.box,b=r.box,I=area([Math.max(a[0],b[0]),Math.max(a[1],b[1]),Math.min(a[2],b[2]),Math.min(a[3],b[3])]);
+ const iou=I/(area(a)+area(b)-I),px=Math.hypot(a[0]+a[2]-b[0]-b[2],a[1]+a[3]-b[1]-b[3])/2;
+ const norm=px/Math.hypot(b[2]-b[0],b[3]-b[1]),m=Math.hypot(...o.center.map((v,i)=>v-r.center[i]));
+ const gate=Math.max(1.5,.65*r.length);
+ return {r,iou,px,norm,m,valid:m<=gate,rank:.75*Math.max(0,1-m/gate)+.25*iou};
+}
+function assess(objects){
+ const maps=objects.map(o=>area(o.box)?scene.refs.map(r=>metric(o,r)):[]);
+ const matched=new Set();
+ const rows=objects.map((o,i)=>{
+ const all=maps[i],opts=all.filter(a=>a.valid).sort((a,b)=>b.rank-a.rank),best=opts[0];
+ const row={o,status:'Ngoài ảnh',pass:false};
+ if(!area(o.box))return row;
+ if(!best)return {...row,status:'Chưa xác định xe'};
+ const competitor=maps.flatMap((ms,j)=>j===i?[]:ms.filter(x=>x.r===best.r&&x.valid));
+ const other2d=all.some(v=>v.r!==best.r&&v.iou>.25&&v.iou>best.iou+.15);
+ if(other2d || opts.slice(1).some(v=>best.rank-v.rank<.12) || competitor.some(v=>best.rank-v.rank<.12))
+ return {...row,status:'Mơ hồ · cần duyệt',candidate:best.r};
+ matched.add(best.r);const pass=best.iou>=.6&&best.norm<=.2;
+ return {...row,...best,score:100*best.iou,pass,status:pass?'Đạt':'Cảnh báo lệch'};
+ });
+ return rows.concat(scene.refs.filter(r=>!matched.has(r)).map(r=>({r,status:'Chưa có cặp xác nhận'})));
+}
+function parseInput(){
+ if(!$('input').value.trim())throw Error('Chọn file annotations JSON hoặc dán tọa độ.');
+ let raw=JSON.parse($('input').value);
+ if(raw && !Array.isArray(raw) && (Array.isArray(raw.shapes)||Array.isArray(raw.tracks))){
+   const frame=$('jobframe').valueAsNumber;
+   if(!Number.isSafeInteger(frame)||frame<0)throw Error('Frame CVAT phải là số nguyên từ 0.');
+   const records=[];
+   function include(shape,id){
+     if(shape.type==='cuboid' && shape.frame===frame && !shape.outside)
+       records.push({id,points:shape.points});
+   }
+   for(const shape of raw.shapes??[])include(shape,'shape-'+shape.id);
+   for(const track of raw.tracks??[])for(const shape of track.shapes??[])include(shape,'track-'+track.id);
+   if(!records.length)throw Error('Không có cuboid hoặc keyframe cuboid được lưu tại frame CVAT '+frame+'. Kiểm tra số frame trong job.');
+   raw=records;
+ }
+ if(!Array.isArray(raw))raw=[raw];else if(typeof raw[0]==='number')raw=[raw];
+ const ids=new Set();
+ return raw.map((v,i)=>{const p=Array.isArray(v)?v:v?.points,id=String(v?.object_id??v?.id??('C'+(i+1)));
+ if(!Array.isArray(p)||![9,16].includes(p.length)||!p.every(Number.isFinite)||p.slice(6,9).some(x=>x<=0))throw Error('Cuboid '+(i+1)+' cần 9 hoặc 16 số hữu hạn và kích thước dương.');
+ if(ids.has(id))throw Error('ID trùng: '+id);ids.add(id);return {id,...project(p)}});
+}
+function draw(){cv.width=scene.w;cv.height=scene.h;
+ if(scene.img)ctx.drawImage(scene.img,0,0);else{ctx.fillStyle='#263a3e';ctx.fillRect(0,0,cv.width,cv.height);ctx.fillStyle='#374943';ctx.fillRect(0,155,cv.width,205)}
+ const active=results[selected];
+ function rect(b){ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1])}
+ ctx.font='bold 14px sans-serif';ctx.lineWidth=2;
+ for(const r of scene.refs){ctx.globalAlpha=!active||active.r===r||active.candidate===r?1:.45;ctx.strokeStyle='#6cf3a2';ctx.fillStyle='#6cf3a2';ctx.setLineDash([6,3]);rect(r.box);ctx.fillText(r.id,r.box[0],Math.max(15,r.box[1]-4))}
+ ctx.setLineDash([]);for(const row of results){if(!row.o)continue;ctx.globalAlpha=!active||active===row?1:.4;ctx.strokeStyle='#ffae5b';ctx.fillStyle='#ffae5b';for(const [a,b] of row.o.lines){ctx.beginPath();ctx.moveTo(...a);ctx.lineTo(...b);ctx.stroke()}if(area(row.o.box))ctx.fillText(row.o.id,row.o.box[0],Math.min(cv.height-3,row.o.box[1]+16))}
+ ctx.globalAlpha=1;$('detail').textContent=active?(active.o?.id||active.r.id)+' · '+active.status:'Chọn một dòng để làm nổi bật xe trên ảnh.';
+}
+function values(row){return [row.o?.id??'—',row.r?.id??(row.candidate?'? '+row.candidate.id:'—'),row.score?.toFixed(1)??'—',row.iou?.toFixed(3)??'—',row.px?.toFixed(1)??'—',row.m?.toFixed(2)??'—',row.status]}
+function render(){
+ $('rows').replaceChildren();results.forEach((row,i)=>{const tr=$('rows').insertRow();tr.classList.toggle('sel',selected===i);values(row).forEach((v,k)=>{const td=tr.insertCell();if(k===0){const btn=document.createElement('button');btn.className='link';btn.textContent=row.o?.id??row.r.id;btn.onclick=()=>{selected=selected===i?-1:i;render()};td.append(btn)}else{td.textContent=v;if(k===6)td.className=row.pass?'ok':'warn'}})});
+ const paired=results.filter(r=>r.score!=null);$('summary').textContent=results.length?results.filter(r=>r.o).length+' cuboid · '+paired.length+' cặp đã chấm · '+paired.filter(r=>!r.pass).length+' cặp cảnh báo lệch · '+(scene.refs.length-paired.length)+' xe tham chiếu chưa ghép':'';
+ $('download').disabled=!results.length;draw();
+}
+function clear(){results=[];selected=-1;$('error').textContent='';render()}
+function run(){clear();try{results=assess(parseInput());render()}catch(e){$('error').textContent=e.message}}
+function setScene(s){scene=s;annotationRevision++;$('jobfile').value='';$('frame').textContent=s.name;$('dims').textContent=s.w+' × '+s.h+' px';$('input').value=s===demo?JSON.stringify(sample):'';$('example').disabled=s!==demo;clear();if(s===demo)run()}
+$('input').oninput=()=>{annotationRevision++;clear()};
+$('jobframe').oninput=()=>{if($('input').value.trim())run()};
+$('jobfile').onchange=async()=>{
+ const f=$('jobfile').files[0];if(!f)return;
+ const seq=++annotationRevision;
+ try{const text=(await f.text()).replace(/^\uFEFF/,'');if(seq!==annotationRevision)return;
+ $('input').value=text;run()}catch(e){if(seq===annotationRevision){clear();$('error').textContent='Không đọc được file: '+e.message}}
+};
+$('run').onclick=run;$('example').onclick=()=>{const arr=sample.map(p=>p.slice());arr[0][1]+=1.35;$('input').value=JSON.stringify(arr);run()};
+function numbers(s){return s.trim().split(/\s+/).map(Number)}
+function realScene(pack,img){
+ const matrices={};for(const line of pack.cal.split(/\r?\n/)){const [key,v]=line.trim().split(':');if(v)matrices[key]=numbers(v)}
+ for(const [key,n] of [['P2',12],['R0_rect',9],['Tr_velo_to_cam',12]])if(matrices[key]?.length!==n||!matrices[key].every(Number.isFinite))throw Error('Calibration không hợp lệ: '+key);
+ const refs=[];pack.labels.split(/\r?\n/).forEach((line,i)=>{const f=line.trim().split(/\s+/);if(f[0]!=='Car')return;const n=f.slice(1,15).map(Number);if(n.length!==14||!n.every(Number.isFinite)||n.slice(7,10).some(x=>x<=0))throw Error('Nhãn Car không hợp lệ ở dòng '+(i+1));
+ const box=n.slice(3,7).map((v,k)=>Math.max(0,Math.min(v,k%2?img.height:img.width)));if(area(box))refs.push({id:'K'+(i+1),box,center:[n[10],n[11]-n[7]/2,n[12]],length:n[9]})});
+ return {...matrices,refs,img,w:img.width,h:img.height,name:'KITTI · '+pack.name};
+}
+const cacheKey='m44-cuboid-qc-frame-v1';
+function imageFrom(url){return new Promise((ok,no)=>{const img=new Image();img.onload=()=>ok(img);img.onerror=()=>no(Error('Ảnh không đọc được'));img.src=url})}
+function asData(file){return new Promise((ok,no)=>{const r=new FileReader();r.onload=()=>ok(r.result);r.onerror=()=>no(Error('Không đọc được ảnh'));r.readAsDataURL(file)})}
+$('load').onclick=async()=>{const rev=++revision;try{
+ const [im,c,l]=['photo','cal','labels'].map(k=>$(k).files[0]);if(!im||!c||!l)throw Error('Chọn đủ ba tệp.');const name=im.name.replace(/\.png$/i,'');if(!/\.png$/i.test(im.name)||[c,l].some(f=>f.name!==name+'.txt'))throw Error('Ảnh, calib và label phải cùng mã frame.');
+ const pack={name,url:await asData(im),cal:await c.text(),labels:await l.text()};const s=realScene(pack,await imageFrom(pack.url));if(rev!==revision)return;
+ framePack=pack;setScene(s);try{localStorage.setItem(cacheKey,JSON.stringify(pack));$('notice').textContent='Đã nạp frame và lưu cấu hình trên trình duyệt.'}catch{$('notice').textContent='Frame đã nạp cho phiên này. Trình duyệt không lưu được cấu hình.'}
+ }catch(e){if(rev===revision)$('notice').textContent=e.message+' Frame đang dùng: '+scene.name}};
+$('demo').onclick=()=>{revision++;framePack=null;try{localStorage.removeItem(cacheKey)}catch{}setScene(demo);$('notice').textContent='Đang dùng mẫu mô phỏng.'};
+$('download').onclick=()=>{const header=['frame','cuboid','KITTI_car','score_100','IoU','center_px','center_3d_m','status'];const records=results.map(r=>[scene.name,...values(r)]);const text=[header,...records].map(a=>a.map(v=>'"'+String(v).replaceAll('"','""')+'"').join(',')).join('\r\n');const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeff'+text],{type:'text/csv;charset=utf-8'}));link.download='M44-scores.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)};
+function portableSource(state){
+ const payload=JSON.stringify(state).replace(/</g,'\\u003c');
+ return template.replace(slot,(_,start,end)=>start+payload+end);
+}
+$('portable').onclick=()=>{
+ const state={pack:framePack,input:$('input').value,frame:$('jobframe').value};
+ const blob=new Blob([portableSource(state)],{type:'text/html;charset=utf-8'});
+ const url=URL.createObjectURL(blob),link=document.createElement('a');
+ link.href=url;link.download='M44-'+(framePack?.name??'demo')+'-session.html';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+};
+setScene(demo);
+(async()=>{
+ const rev=revision;
+ try{
+   const embedded=JSON.parse($('session').textContent);
+   const pack=embedded?embedded.pack:JSON.parse(localStorage.getItem(cacheKey)||'null');
+   if(pack){
+     const img=await imageFrom(pack.url);
+     if(rev!==revision)return;
+     framePack=pack;setScene(realScene(pack,img));
+   }
+   if(embedded){
+     $('jobframe').value=embedded.frame??'0';$('input').value=embedded.input??'';
+     if($('input').value.trim())run();else clear();
+   }
+ }catch(e){$('notice').textContent='Không mở được dữ liệu đã lưu. '+e.message;$('config').open=true}
+})();
+</script></html>

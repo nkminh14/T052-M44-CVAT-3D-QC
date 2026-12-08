@@ -5,7 +5,7 @@
 
 import React, { useEffect, useCallback } from 'react';
 import { Col } from 'antd/lib/grid';
-import Icon, { InfoCircleOutlined } from '@ant-design/icons';
+import Icon, { CheckCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
 import Select from 'antd/lib/select';
 import Button from 'antd/lib/button';
 import Modal from 'antd/lib/modal';
@@ -17,6 +17,7 @@ import {
     DimensionType, Job, JobStage, JobState,
 } from 'cvat-core-wrapper';
 import { Workspace } from 'reducers';
+import { m44Store } from 'utils/m44-store';
 
 import MDEditor from '@uiw/react-md-editor';
 import rehypeSanitize from 'rehype-sanitize';
@@ -131,6 +132,18 @@ function RightGroup(props: Props): JSX.Element {
                 >
                     <Icon component={GuideIcon} />
                     Guide
+                </Button>
+            )}
+            { jobInstance.dimension === DimensionType.DIMENSION_3D && (
+                <Button
+                    type='link'
+                    className='cvat-annotation-header-m44-button cvat-annotation-header-button'
+                    onClick={(): void => {
+                        m44Store.triggerCheck();
+                    }}
+                >
+                    <CheckCircleOutlined />
+                    Kiểm tra M44
                 </Button>
             )}
             <Button

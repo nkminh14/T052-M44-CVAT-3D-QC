@@ -1,0 +1,343 @@
+// Copyright (C) CVAT.ai Corporation
+//
+// SPDX-License-Identifier: MIT
+
+.ant-layout-header.cvat-annotation-header {
+    .ant-btn-link.cvat-annotation-header-button.cvat-annotation-header-m44-button {
+        width: auto;
+        padding: 0 8px;
+    }
+}
+
+.cvat-m44-qc-panel {
+    position: fixed;
+    right: 332px;
+    bottom: 14px;
+    width: min(980px, calc(100vw - 388px));
+    max-height: calc(100vh - 70px);
+    z-index: 120;
+    background: #fff;
+    color: #18342c;
+    border: 1px solid #aebdb4;
+    border-radius: 8px;
+    box-shadow: 0 10px 32px rgba(0, 0, 0, 30%);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-size: 12.5px;
+
+    &.cvat-m44-qc-panel-sidebar-collapsed {
+        right: 14px;
+        width: min(1040px, calc(100vw - 72px));
+    }
+
+    &.cvat-m44-qc-panel-minimized {
+        width: auto;
+        min-width: 360px;
+    }
+}
+
+.cvat-m44-qc-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    background: #18342c;
+    color: #fff;
+    flex-shrink: 0;
+}
+
+.cvat-m44-qc-header-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 600;
+    font-size: 13.5px;
+}
+
+.cvat-m44-qc-badge {
+    font-family: Consolas, monospace;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: #d9e9df;
+    color: #18342c;
+    padding: 2px 8px;
+    border-radius: 4px;
+}
+
+.cvat-m44-qc-header-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.cvat-m44-qc-body {
+    padding: 10px 12px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.cvat-m44-qc-config {
+    background: #f5f7f4;
+    border: 1px solid #cdd8d0;
+    border-radius: 6px;
+    padding: 8px 10px;
+
+    summary {
+        cursor: pointer;
+        font-weight: 600;
+        user-select: none;
+    }
+}
+
+.cvat-m44-qc-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.cvat-m44-qc-toolbar-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.cvat-m44-qc-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+
+    @media (max-width: 1100px) {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.cvat-m44-qc-kpi-card {
+    background: #f8faf8;
+    border: 1px solid #d3dfd6;
+    border-radius: 6px;
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.cvat-m44-qc-kpi-card-warn {
+    background: #fff9f3;
+    border-color: #ebd0b3;
+}
+
+.cvat-m44-qc-kpi-label {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+    color: #4b685c;
+}
+
+.cvat-m44-qc-kpi-main {
+    font-size: 16px;
+    font-weight: 700;
+    color: #164f3b;
+
+    &.is-warn {
+        color: #9d4309;
+    }
+}
+
+.cvat-m44-qc-kpi-sub {
+    font-size: 11px;
+    color: #526b61;
+    line-height: 1.35;
+}
+
+.cvat-m44-qc-frames-strip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 3px;
+}
+
+.cvat-m44-qc-frame-pill {
+    border: 1px solid #c5d4ca;
+    background: #f4f8f5;
+    color: #18342c;
+    border-radius: 14px;
+    padding: 3px 9px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: all 120ms ease;
+
+    &:hover {
+        border-color: #165941;
+    }
+
+    &.is-pass {
+        background: #eaf6ee;
+        border-color: #9fd3b2;
+        color: #125f3b;
+    }
+
+    &.is-fix {
+        background: #fff4ea;
+        border-color: #e6b890;
+        color: #943d06;
+    }
+
+    &.is-current {
+        box-shadow: 0 0 0 2px #18342c;
+    }
+}
+
+.cvat-m44-qc-tabs {
+    display: inline-flex;
+    border: 1px solid #c5d4ca;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #f5f7f4;
+
+    button {
+        border: 0;
+        background: transparent;
+        padding: 4px 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #3e594f;
+        cursor: pointer;
+
+        &.is-active {
+            background: #165941;
+            color: #fff;
+        }
+    }
+}
+
+.cvat-m44-qc-camera-box {
+    border: 1px solid #cdd8d0;
+    border-radius: 6px;
+    padding: 8px;
+    background: #f9fbf9;
+
+    canvas {
+        display: block;
+        width: 100%;
+        max-height: 190px;
+        object-fit: contain;
+        background: #253831;
+        border-radius: 4px;
+    }
+}
+
+.cvat-m44-qc-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 5px;
+    font-size: 11.5px;
+}
+
+.cvat-m44-qc-legend-cuboid {
+    color: #a34d00;
+    font-weight: 700;
+    margin-right: 12px;
+}
+
+.cvat-m44-qc-legend-ref {
+    color: #147040;
+    font-weight: 700;
+}
+
+.cvat-m44-qc-muted {
+    color: #526b61;
+    font-size: 11.5px;
+}
+
+.cvat-m44-qc-error {
+    color: #a12d21;
+    background: #fdf1f0;
+    border: 1px solid #f0c2be;
+    border-radius: 4px;
+    padding: 6px 8px;
+    font-size: 12px;
+}
+
+.cvat-m44-qc-table-wrap {
+    overflow: auto;
+    max-height: 250px;
+    border: 1px solid #dde4de;
+    border-radius: 6px;
+
+    table {
+        width: 100%;
+        border-collapse: collapse;
+        white-space: nowrap;
+        font-size: 11.5px;
+    }
+
+    th,
+    td {
+        text-align: left;
+        padding: 5px 8px;
+        border-bottom: 1px solid #dde4de;
+    }
+
+    th {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: #f3f7f4;
+        color: #526b61;
+        font-weight: 600;
+    }
+
+    tbody tr {
+        cursor: pointer;
+        transition: background 120ms ease;
+
+        &:hover {
+            background: #f5faf6;
+        }
+
+        &.cvat-m44-qc-row-selected {
+            background: #dff0e4;
+        }
+    }
+}
+
+.cvat-m44-qc-reason-cell {
+    max-width: 280px;
+    white-space: normal;
+    line-height: 1.3;
+    color: #495e55;
+}
+
+.cvat-m44-qc-link-btn {
+    border: 0;
+    background: transparent;
+    padding: 0;
+    color: #146a50;
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+.cvat-m44-qc-status-ok {
+    color: #137247;
+    font-weight: 600;
+}
+
+.cvat-m44-qc-status-warn {
+    color: #9d4309;
+    font-weight: 600;
+}

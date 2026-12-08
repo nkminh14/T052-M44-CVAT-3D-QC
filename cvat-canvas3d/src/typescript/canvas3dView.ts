@@ -130,6 +130,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
         cuboid: CuboidModel;
     }>;
     private hoverNeedsUpdate: boolean;
+    private lastDrawPreviewPos: [number, number, number] | null = null;
 
     public focusObjectByClientId(clientID: number, animate: boolean = true): void {
         const cuboidModel = this.drawnObjects[clientID];
@@ -552,6 +553,8 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
             }
 
             this.views[ViewType.PERSPECTIVE].scene.children[0].remove(this.cube.perspective);
+            this.lastDrawPreviewPos = null;
+            this.dispatchEvent(new CustomEvent('canvas.drawpreview', { detail: null }));
             this.dispatchEvent(new CustomEvent('canvas.canceled'));
         });
 
@@ -1585,6 +1588,8 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
                 if (template) {
                     scene.remove(template);
                 }
+                this.lastDrawPreviewPos = null;
+                this.dispatchEvent(new CustomEvent('canvas.drawpreview', { detail: null }));
             }
 
             if (this.mode === Mode.MERGE) {
@@ -1959,8 +1964,25 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
                 .intersectObjects(this.views.perspective.scene.children, false);
             if (intersection) {
                 const object = this.views.perspective.scene.getObjectByName('drawTemplate');
-                const { x, y, z } = intersection.point;
-                object.position.set(x, y, z);
+                if (object) {
+                    const { x, y, z } = intersection.point;
+                    object.position.set(x, y, z);
+                    const prev = this.lastDrawPreviewPos;
+                    if (!prev || prev[0] !== x || prev[1] !== y || prev[2] !== z) {
+                        this.lastDrawPreviewPos = [x, y, z];
+                        const { x: width, y: height, z: depth } = object.scale;
+                        const { x: rx, y: ry, z: rz } = object.rotation;
+                        this.dispatchEvent(
+                            new CustomEvent('canvas.drawpreview', {
+                                bubbles: false,
+                                cancelable: false,
+                                detail: {
+                                    points: [x, y, z, rx, ry, rz, width, height, depth],
+                                },
+                            }),
+                        );
+                    }
+                }
             }
         } else {
             const { renderer } = this.views.perspective.rayCaster;
@@ -2042,12 +2064,33 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
                         } else {
                             this.renderRotateAction(view as ViewType, viewType);
                         }
+                        this.emitLiveTransform(view as ViewType);
                     } else {
                         this.resetActions();
                     }
                 }
             }
         });
+    }
+
+    private emitLiveTransform(view: ViewType): void {
+        if (!this.selectedCuboid || !this.selectedCuboid[view]) return;
+        const { x, y, z } = this.selectedCuboid[view].position;
+        const { x: width, y: height, z: depth } = this.selectedCuboid[view].scale;
+        const { x: rotationX, y: rotationY, z: rotationZ } = this.selectedCuboid[view].rotation;
+        const clientID = Number(this.selectedCuboid[view].name);
+        if (!Number.isFinite(clientID)) return;
+        const points = [x, y, z, rotationX, rotationY, rotationZ, width, height, depth, 0, 0, 0, 0, 0, 0, 0];
+        this.dispatchEvent(
+            new CustomEvent('canvas.liveupdate', {
+                bubbles: false,
+                cancelable: false,
+                detail: {
+                    clientID,
+                    points,
+                },
+            }),
+        );
     }
 
     private adjustPerspectiveCameras(): void {
