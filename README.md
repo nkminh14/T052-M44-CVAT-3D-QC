@@ -42,17 +42,18 @@ Trong quy trình gán nhãn dữ liệu xe tự hành đa cảm biến (**LiDAR 
 ### A. Chiếu trực tiếp LiDAR 3D → Camera 2D theo thời gian thực (Zero-Click Live Projection)
 - **Tự động kích hoạt khi mở Job 3D:** Mọi cuboid đang hiển thị trên màn hình LiDAR (`Car`, `Pedestrian`, …) đều được chiếu trực tiếp lên ô Camera 2D (`ContextImage`) theo đúng màu nhãn CVAT kèm `#ID` và tên nhãn.
 - **Khung xem trước khi đang rê chuột vẽ hộp mới:** Ngay khi chọn công cụ vẽ cuboid (`N`) và di chuyển chuột trên đám mây điểm LiDAR, một khung dây nét đứt xem trước xuất hiện đồng thời trên ảnh Camera 2D.
-- **Đồng bộ 60fps khi chỉnh hộp:** Khi kéo dịch chuyển, xoay hoặc thay đổi kích thước cuboid ở các khung `Top / Side / Front`, khung dây trên Camera 2D co giãn và xoay theo tức thời qua sự kiện `canvas.liveupdate`.
+- **Đồng bộ 60fps & Thanh chỉ số Live HUD ngay trên ô Camera 2D:** Khi kéo dịch chuyển, xoay hoặc thay đổi kích thước cuboid ở các khung `Top / Side / Front`, khung dây trên Camera 2D co giãn theo tức thời, đồng thời thanh **Live HUD** dưới đáy ô Camera 2D hiển thị trực tiếp `Điểm · IoU · ΔTâm %` và chuyển viền Đỏ → Xanh lá ngay khoảnh khắc hộp đạt chuẩn mà không cần mở bảng lớn.
 - **Tương tác hai chiều:** Bấm trực tiếp vào một hộp chiếu trên ô Camera 2D sẽ tự động chọn và zoom hội tụ camera LiDAR 3D vào đúng hộp đó. Thanh tiêu đề ô Camera 2D có nút `3D` (ẩn/hiện khung chiếu) và `Calib` (nạp ma trận `calib.txt` riêng nếu khác chuẩn KITTI mặc định).
 
-### B. Kiểm tra M44 & Báo cáo Chất lượng Toàn Task
+### B. Cửa sổ Kiểm định M44 & Báo cáo Đối chiếu Toàn Task (Chuẩn CVAT Native)
+- **Cửa sổ làm việc 2 chế độ (kéo thả & thu gọn linh hoạt):** Bấm **“Kiểm tra M44”** để mở cửa sổ kiểm định chuẩn CVAT Native với **2 Tab chuyên biệt**:
+  - **Tab 1 — `Rà soát & Sửa lỗi` (Chế độ gọn ~590px, không cuộn ngang):** Giữ thoáng màn hình LiDAR 3D để sửa hộp nhanh; bấm vào dòng bất kỳ (kể cả **xe mẫu bị bỏ sót chưa vẽ cuboid** `Chưa có cặp xác nhận`) camera LiDAR 3D sẽ tự động lia tới đúng cụm điểm của xe đó kèm khung dẫn nét đứt 3D để đặt hộp ngay.
+  - **Tab 2 — `Báo cáo & Thông số đối chiếu` (Chế độ phân tích đầy đủ):** Mở rộng 2 bảng ma trận thống kê phân phối + đối chứng `Baseline → Pilot`, thanh đối chiếu 3 cột và bảng 15 cột thông số kỹ thuật.
 - **Nạp mẫu toàn Task trong 1 thao tác:** Hỗ trợ chọn trực tiếp file nén `.zip` (giải nén thuần TypeScript trên trình duyệt), chọn hàng loạt file `.txt` hoặc chọn cả thư mục KITTI (`label_2` / `calib` / `image_2`).
-- **Tự động khớp tên frame thực tế & Quét toàn Task:** Tự trích mã frame gốc từ đường dẫn file 3D của CVAT (ví dụ `velodyne_points/data/000008.pcd` → `000008`) để ghép đúng `label_2/000008.txt` và `calib/000008.txt` trên toàn bộ các frame của Task (hỗ trợ cả các frame nội suy của `Track` 3D).
-- **Danh sách “Box cần sửa toàn Task” & Nhảy xuyên Frame 1 chạm:**
-  - Hiển thị dải chip trạng thái từng frame (`Đạt` / `N cần sửa`).
-  - Tab mặc định **`Box cần sửa toàn Task`** gom toàn bộ các hộp bị lệch, mơ hồ, hộp thừa, xe mẫu thiếu hộp và hộp ngược hướng `180°` từ mọi frame về một bảng duy nhất kèm cột **Chỉ dẫn sửa**.
-  - Bấm vào bất kỳ dòng lỗi nào (kể cả ở frame khác) sẽ **tự động chuyển CVAT tới frame đó, chọn đúng cuboid, bật khung sửa `Top / Side / Front` và hội tụ camera LiDAR vào hộp cần sửa**. Khi chỉnh xong, điểm số và báo cáo toàn Task tự cập nhật tức thời.
-- **Xuất dữ liệu báo cáo:** Hỗ trợ xuất **CSV toàn Task** (`.csv`) và **Báo cáo tổng hợp Baseline → Pilot** (`.md`).
+- **Hai bảng Báo cáo Kỹ thuật Song song (Đầy đủ thống kê & đối chứng):**
+  - **Bảng 1 — Phân phối Chỉ số Đo Hình học & Nhất quán (`Mean / Median / P90 / Min–Max / Chuẩn nghiệm thu`):** Báo cáo đầy đủ `Consistency Score (100×IoU)`, `IoU 2D`, `BEV IoU 3D / Volumetric IoU 3D`, `Reprojection Error 8 đỉnh (px)`, `Sai lệch 4 cạnh Bbox (px)`, `Độ lệch tâm 2D (px & % đường chéo)` và `Lệch tâm 3D (m) / Góc Yaw (°)`.
+  - **Bảng 2 — Tổng hợp Kiểm định & So sánh `Baseline → Pilot`:** Đối chiếu trực tiếp `Mismatch Recall`, `Precision / F1` và `TP / FP / FN / TN` giữa `Baseline 1 (Ngẫu nhiên 10%)`, `Baseline 2 (Naive IoU < 0.50)`, `Pilot M44` (trên tập nhiễu có kiểm soát) và kết quả thực tế trên Task.
+- **Khung Đối chiếu Trực tiếp Cặp Đang Chọn & Bảng 15 Cột Thông số So sánh:** So sánh song song từng cặp `Cuboid CVAT` ↔ `Mẫu KITTI` từ tọa độ Bbox 2D, kích thước `L×W×H (m)`, khoảng cách tâm `Δ3D / Gate (m)`, `Rank ghép` vs `Điểm hiển thị`, `ΔYaw (°)` kèm thanh nhảy lỗi liên hoàn **`<` / `>` (`Alt + [` / `Alt + ]`)** và xuất `.csv` / `.md`.
 
 ---
 
@@ -207,13 +208,13 @@ Trong thư mục [`m44_data/`](./m44_data/) đã đóng gói sẵn tệp [`m44_d
 5. *(Tùy chọn)* Nếu bộ dữ liệu dùng ma trận hiệu chuẩn khác chuẩn KITTI mặc định, bấm nút nhỏ **`Calib`** ngay trên thanh tiêu đề của ô Camera 2D để nạp tệp `calib.txt`.
 
 ### 6.3. Bước 2 — Kiểm tra độ khớp toàn Task với “Kiểm tra M44”
-1. Sau khi gán nhãn xong, bấm nút **“Kiểm tra M44”** trên thanh công cụ góc phải trên cùng.
-2. Bấm **“Tải mẫu label toàn Task (.zip / nhiều .txt)”** (hoặc **“Chọn thư mục mẫu”** và trỏ tới thư mục [`m44_data/kitti/label_2`](./m44_data/kitti/label_2) hoặc [`m44_data/kitti`](./m44_data/kitti)).
+1. Sau khi gán nhãn xong, bấm nút **“Kiểm tra M44”** trên thanh công cụ góc phải trên cùng để mở cửa sổ **Kiểm định M44 — Đối chiếu Nhãn 2D–3D** (có thể kéo thanh tiêu đề để di chuyển cửa sổ tới vị trí thuận tiện).
+2. Trên thanh công cụ của cửa sổ, bấm **“Nạp .zip / .txt”** (hoặc **“Thư mục”** và trỏ tới [`m44_data/kitti/label_2`](./m44_data/kitti/label_2) hoặc [`m44_data/kitti`](./m44_data/kitti)).
 3. Hệ thống lập tức:
    - Quét toàn bộ các frame của Task và vẽ chồng các bbox `Car` mẫu (nét đứt xanh lá `K1, K2…`) lên ảnh Camera 2D.
-   - Hiển thị **4 thẻ tổng hợp**: `Consistency Score`, `Reprojection Error (8 đỉnh & 4 biên: Mean / Median / P90)`, `Mismatch Recall (Baseline → Pilot)` và `Frame & Box Cần Sửa Toàn Task`.
-   - Liệt kê toàn bộ các hộp lệch, mơ hồ, thừa, thiếu hoặc ngược hướng `180°` trong tab **`Box cần sửa toàn Task`**.
-4. **Sửa lỗi nhanh:** Bấm trực tiếp vào bất kỳ dòng cảnh báo nào trong bảng → CVAT tự nhảy tới đúng frame đó, chọn và zoom thẳng vào cuboid cần sửa. Sau khi sửa xong, bấm **“Tải CSV toàn Task”** hoặc **“Tải Báo cáo (.md)”** để lưu kết quả nghiệm thu.
+   - Hiển thị **2 bảng báo cáo kỹ thuật song song** (`Phân phối Chỉ số Đo Hình học & Nhất quán` và `Tổng hợp Kiểm định & So sánh Baseline → Pilot`).
+   - Hiển thị **bảng đối chiếu 15 cột thông số** giữa `Cuboid CVAT` và `Xe mẫu KITTI` kèm khung so sánh chi tiết cặp đang chọn.
+4. **Sửa lỗi & Xuất báo cáo:** Nhấp vào dòng bất kỳ trong bảng (hoặc dùng nút **`<` / `>`** và phím tắt **`Alt + [` / `Alt + ]`**) để nhảy tới đúng frame và zoom thẳng vào cuboid cần sửa trên LiDAR. Bấm **“Xuất CSV”** hoặc **“Xuất .md”** để tải báo cáo nghiệm thu.
 
 ---
 

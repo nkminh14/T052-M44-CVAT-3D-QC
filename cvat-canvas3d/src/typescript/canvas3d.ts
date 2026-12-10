@@ -36,6 +36,13 @@ interface Canvas3d {
     fitCanvas(): void;
     fit(): void;
     focus(clientID: number): void;
+    focusPosition(
+        x: number,
+        y: number,
+        z: number,
+        boxHint?: { l: number; w: number; h: number; rz: number } | null,
+    ): void;
+    clearTargetHint(): void;
     group(groupData: GroupData): void;
     merge(mergeData: MergeData): void;
     split(splitData: SplitData): void;
@@ -111,6 +118,19 @@ class Canvas3dImpl implements Canvas3d {
 
     public focus(clientID: number): void {
         this.view.focusObjectByClientId(clientID, true);
+    }
+
+    public focusPosition(
+        x: number,
+        y: number,
+        z: number,
+        boxHint: { l: number; w: number; h: number; rz: number } | null = null,
+    ): void {
+        this.view.focusPosition(x, y, z, boxHint, true);
+    }
+
+    public clearTargetHint(): void {
+        this.view.clearTargetHint();
     }
 
     public fit(): void {

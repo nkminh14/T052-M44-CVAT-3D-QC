@@ -25,6 +25,14 @@ export interface Canvas3dView {
     render(): void;
     keyControls(keys: KeyboardEvent): void;
     focusObjectByClientId(clientID: number, animate?: boolean): void;
+    focusPosition(
+        x: number,
+        y: number,
+        z: number,
+        boxHint?: { l: number; w: number; h: number; rz: number } | null,
+        animate?: boolean,
+    ): void;
+    clearTargetHint(): void;
 }
 
 export enum CameraAction {
@@ -131,12 +139,73 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
     }>;
     private hoverNeedsUpdate: boolean;
     private lastDrawPreviewPos: [number, number, number] | null = null;
+    private targetHintLine: THREE.LineSegments | null = null;
+
+    public clearTargetHint(): void {
+        if (this.targetHintLine) {
+            this.views.perspective?.scene?.remove(this.targetHintLine);
+            this.targetHintLine.geometry.dispose();
+            (this.targetHintLine.material as THREE.Material).dispose();
+            this.targetHintLine = null;
+        }
+    }
 
     public focusObjectByClientId(clientID: number, animate: boolean = true): void {
+        this.clearTargetHint();
         const cuboidModel = this.drawnObjects[clientID];
         if (cuboidModel) {
             this.fitObject(cuboidModel.cuboid, animate);
         }
+    }
+
+    public focusPosition(
+        x: number,
+        y: number,
+        z: number,
+        boxHint: { l: number; w: number; h: number; rz: number } | null = null,
+        animate: boolean = true,
+    ): void {
+        this.clearTargetHint();
+        const scene = this.views.perspective?.scene;
+        const camera = this.views.perspective?.camera as THREE.PerspectiveCamera | undefined;
+        const controls = this.views.perspective?.controls;
+        if (!scene || !camera || !controls) return;
+
+        const l = boxHint?.l ?? 4.2;
+        const w = boxHint?.w ?? 1.8;
+        const h = boxHint?.h ?? 1.6;
+        const rz = boxHint?.rz ?? 0;
+
+        const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+        const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+        boxGeo.dispose();
+        const mat = new THREE.LineDashedMaterial({
+            color: 0x52c41a,
+            dashSize: 0.25,
+            gapSize: 0.14,
+            transparent: true,
+            opacity: 0.92,
+        });
+        const guide = new THREE.LineSegments(edgesGeo, mat);
+        guide.position.set(x, y, z);
+        guide.scale.set(l, w, h);
+        guide.rotation.set(0, 0, rz);
+        guide.computeLineDistances();
+        guide.raycast = () => {};
+        scene.add(guide);
+        this.targetHintLine = guide;
+
+        const center = new THREE.Vector3(x, y, z);
+        const forward = new THREE.Vector3();
+        camera.getWorldDirection(forward).normalize();
+        const maxExtent = Math.max(l, w, h, 3.5);
+        const vFov = THREE.MathUtils.degToRad(camera.fov);
+        const dist = Math.max(8, (maxExtent / 2 / Math.tan(vFov / 2)) * 2.1);
+        const camPos = center.clone().sub(forward.multiplyScalar(dist));
+        if (camPos.z < z + 1.8) {
+            camPos.z = z + 3.2;
+        }
+        controls.setLookAt(camPos.x, camPos.y, camPos.z, center.x, center.y, center.z, animate);
     }
 
     private action: {

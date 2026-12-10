@@ -892,7 +892,7 @@ export function computePairDiagnostics(
     };
 }
 
-function invertCameraToVelodyne(
+export function invertCameraToVelodyne(
     scene: Pick<M44Scene, 'R0_rect' | 'Tr_velo_to_cam'>,
     camPt: Vec3,
     ryCam: number,

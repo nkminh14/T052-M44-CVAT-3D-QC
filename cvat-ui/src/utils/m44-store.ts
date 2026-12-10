@@ -37,8 +37,19 @@ export interface M44ResolvedFrameData {
     error: string | null;
 }
 
+export interface M44VeloTargetHint {
+    x: number;
+    y: number;
+    z: number;
+    l: number;
+    w: number;
+    h: number;
+    rz: number;
+}
+
 interface M44StoreSnapshot {
     panelOpen: boolean;
+    reportModalOpen: boolean;
     hasRunCheck: boolean;
     showProjectionOn2D: boolean;
     checkTrigger: number;
@@ -51,6 +62,11 @@ interface M44StoreSnapshot {
         frameNumber: number;
         clientID: number | null;
         rowIndexInFrame: number;
+        veloTarget?: M44VeloTargetHint | null;
+    } | null;
+    summaryBadge: {
+        evaluatedFrames: number;
+        needsFixCount: number;
     } | null;
     datasetRevision: number;
     notice: string;
@@ -102,6 +118,7 @@ class M44Store {
 
     private snapshot: M44StoreSnapshot = {
         panelOpen: false,
+        reportModalOpen: false,
         hasRunCheck: false,
         showProjectionOn2D: true,
         checkTrigger: 0,
@@ -111,6 +128,7 @@ class M44Store {
         livePointsOverride: null,
         drawPreviewPoints: null,
         pendingFocusTarget: null,
+        summaryBadge: null,
         datasetRevision: 0,
         notice: '',
         hasCustomGlobalCalib: false,
@@ -232,6 +250,9 @@ class M44Store {
             }
             this.snapshot.hasCustomGlobalCalib = this.globalCalibMatrices !== null;
             this.snapshot.indexedFrameCount = this.computeCounts();
+            if (this.snapshot.indexedFrameCount.labels > 0) {
+                this.snapshot.hasRunCheck = true;
+            }
         } catch {
             // Ignore storage errors
         }
@@ -260,6 +281,25 @@ class M44Store {
             this.snapshot = { ...this.snapshot, panelOpen: open };
             this.emit();
         }
+    }
+
+    public setReportModalOpen(open: boolean): void {
+        if (this.snapshot.reportModalOpen !== open) {
+            this.snapshot = { ...this.snapshot, reportModalOpen: open };
+            this.emit();
+        }
+    }
+
+    public setSummaryBadge(badge: { evaluatedFrames: number; needsFixCount: number } | null): void {
+        const prev = this.snapshot.summaryBadge;
+        if (
+            prev?.evaluatedFrames === badge?.evaluatedFrames &&
+            prev?.needsFixCount === badge?.needsFixCount
+        ) {
+            return;
+        }
+        this.snapshot = { ...this.snapshot, summaryBadge: badge };
+        this.emit();
     }
 
     public setShowProjectionOn2D(show: boolean): void {
@@ -320,6 +360,7 @@ class M44Store {
         frameNumber: number;
         clientID: number | null;
         rowIndexInFrame: number;
+        veloTarget?: M44VeloTargetHint | null;
     } | null): void {
         this.snapshot = {
             ...this.snapshot,

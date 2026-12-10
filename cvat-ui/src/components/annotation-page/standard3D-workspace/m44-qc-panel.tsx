@@ -7,21 +7,30 @@ import React, {
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import Button from 'antd/lib/button';
+import Empty from 'antd/lib/empty';
+import Radio from 'antd/lib/radio';
 import Select from 'antd/lib/select';
 import Spin from 'antd/lib/spin';
+import Tag from 'antd/lib/tag';
+import Text from 'antd/lib/typography/Text';
 import {
     AimOutlined,
+    BarChartOutlined,
     CloseOutlined,
     DeleteOutlined,
+    DownOutlined,
     DownloadOutlined,
     EyeInvisibleOutlined,
     EyeOutlined,
     FileMarkdownOutlined,
-    FileZipOutlined,
     FolderOpenOutlined,
+    LeftOutlined,
     MinusOutlined,
     PlusOutlined,
+    RightOutlined,
     SyncOutlined,
+    ToolOutlined,
+    UpOutlined,
     UploadOutlined,
 } from '@ant-design/icons';
 
@@ -30,6 +39,7 @@ import {
     changeFrameAsync,
     collapseObjectItems,
 } from 'actions/annotation-actions';
+import CVATTooltip from 'components/common/cvat-tooltip';
 import { Canvas3d } from 'cvat-canvas3d-wrapper';
 import {
     FramesMetaData,
@@ -50,6 +60,8 @@ import {
     formatFullTaskCsv,
     formatFullTaskMarkdownReport,
     getDefaultCarLabelIds,
+    invertCameraToVelodyne,
+    M44DistributionStats,
     M44EnrichedRow,
     M44FrameReport,
     M44FullTaskReport,
@@ -59,6 +71,7 @@ import {
 import {
     M44ResolvedFrameData,
     m44Store,
+    M44VeloTargetHint,
     useM44StoreSnapshot,
 } from 'utils/m44-store';
 import { scrollAndExpandState } from 'utils/objects-sidebar';
@@ -67,6 +80,7 @@ import './m44-qc-panel.scss';
 
 const FALLBACK_CALIB = parseCalibMatrices(DEFAULT_KITTI_CALIB_TEXT);
 
+type ConsoleViewMode = 'fix' | 'report';
 type ReportTabMode = 'needs_fix' | 'all_task' | 'current_frame';
 
 interface FrameDescriptor {
@@ -76,9 +90,51 @@ interface FrameDescriptor {
     relatedFiles: number;
 }
 
-function fmtMetric(val: number | null | undefined, digits = 1): string {
+function fmt(val: number | null | undefined, digits = 1): string {
     if (val === null || val === undefined || !Number.isFinite(val)) return '—';
     return val.toFixed(digits);
+}
+
+function fmtRange(stats: M44DistributionStats, digits = 1): string {
+    if (!stats.count || stats.min === null || stats.max === null) return '—';
+    return `${stats.min.toFixed(digits)} – ${stats.max.toFixed(digits)}`;
+}
+
+function computeSimpleStats(nums: number[]): { mean: number | null; median: number | null; p90: number | null } {
+    if (!nums.length) return { mean: null, median: null, p90: null };
+    const sorted = nums.slice().sort((a, b) => a - b);
+    const mean = sorted.reduce((s, v) => s + v, 0) / sorted.length;
+    const mid = Math.floor(sorted.length / 2);
+    const median = sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+    const p90Idx = Math.min(sorted.length - 1, Math.floor(0.9 * (sorted.length - 1)));
+    return { mean, median, p90: sorted[p90Idx] };
+}
+
+function getRowSeverity(row: M44EnrichedRow['row']): 'ok' | 'error' | 'warn' {
+    if (row.pass) return 'ok';
+    if (row.status === 'Cảnh báo lệch' || row.status === 'Chưa có cặp xác nhận') {
+        return 'error';
+    }
+    return 'warn';
+}
+
+function getTagColor(severity: 'ok' | 'error' | 'warn'): string {
+    if (severity === 'ok') return 'success';
+    if (severity === 'error') return 'error';
+    return 'warning';
+}
+
+function formatDimsComparison(item: M44EnrichedRow): string {
+    const oPts = item.row.o?.rawPoints;
+    const ref = item.row.r || item.row.candidate;
+    const cStr = oPts ? `${oPts[6].toFixed(2)}×${oPts[7].toFixed(2)}×${oPts[8].toFixed(2)}` : '—';
+    const rStr = (ref && ref.width !== undefined && ref.height !== undefined) ?
+        `${ref.length.toFixed(2)}×${ref.width.toFixed(2)}×${ref.height.toFixed(2)}` :
+        '—';
+    if (cStr === '—' && rStr === '—') return '—';
+    if (rStr === '—') return `${cStr} m`;
+    if (cStr === '—') return `Mẫu ${rStr} m`;
+    return `${cStr} / ${rStr}`;
 }
 
 export default function M44QCPanel(): JSX.Element | null {
@@ -115,12 +171,15 @@ export default function M44QCPanel(): JSX.Element | null {
         sidebarCollapsed: state.annotation.sidebarCollapsed,
     }), shallowEqual);
 
+    const [viewMode, setViewMode] = useState<ConsoleViewMode>('fix');
     const [minimized, setMinimized] = useState<boolean>(false);
-    const [showCameraPreview, setShowCameraPreview] = useState<boolean>(relatedFiles === 0);
+    const [summaryOpen, setSummaryOpen] = useState<boolean>(true);
+    const [showCameraPreview, setShowCameraPreview] = useState<boolean>(false);
     const [tabMode, setTabMode] = useState<ReportTabMode>('needs_fix');
     const [scanningProgress, setScanningProgress] = useState<{ done: number; total: number } | null>(null);
     const [otherFrameReports, setOtherFrameReports] = useState<Record<number, M44FrameReport>>({});
     const [manualScanSeq, setManualScanSeq] = useState<number>(0);
+    const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
     const [resolvedFrame, setResolvedFrame] = useState<M44ResolvedFrameData>({
         stem: '',
@@ -141,6 +200,11 @@ export default function M44QCPanel(): JSX.Element | null {
     const dirInputRef = useRef<HTMLInputElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const fetchedContextStemsRef = useRef<Set<string>>(new Set());
+    const dragStartRef = useRef<{ startX: number; startY: number; origDx: number; origDy: number } | null>(null);
+    const lastNavAnchorRef = useRef<{ frameNumber: number; rowIndexInFrame: number }>({
+        frameNumber: -1,
+        rowIndexInFrame: -1,
+    });
 
     const frameStem = useMemo(() => (
         frameFilename ? extractKittiFrameStem(frameFilename) : ''
@@ -209,6 +273,40 @@ export default function M44QCPanel(): JSX.Element | null {
         }
     }, [relatedFiles]);
 
+    useEffect(() => {
+        if (snap.checkTrigger > 0) {
+            setMinimized(false);
+        }
+    }, [snap.checkTrigger]);
+
+    // Window header drag support
+    const handleHeaderMouseDown = useCallback((evt: React.MouseEvent<HTMLDivElement>): void => {
+        const target = evt.target as HTMLElement;
+        if (target.closest('button') || target.closest('.cvat-m44-stepper')) return;
+        dragStartRef.current = {
+            startX: evt.clientX,
+            startY: evt.clientY,
+            origDx: dragOffset.dx,
+            origDy: dragOffset.dy,
+        };
+
+        const onMove = (moveEvt: MouseEvent): void => {
+            if (!dragStartRef.current) return;
+            const nextDx = dragStartRef.current.origDx + (moveEvt.clientX - dragStartRef.current.startX);
+            const nextDy = dragStartRef.current.origDy + (moveEvt.clientY - dragStartRef.current.startY);
+            setDragOffset({ dx: nextDx, dy: nextDy });
+        };
+
+        const onUp = (): void => {
+            dragStartRef.current = null;
+            window.removeEventListener('mousemove', onMove);
+            window.removeEventListener('mouseup', onUp);
+        };
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+    }, [dragOffset.dx, dragOffset.dy]);
+
     // Always capture live 3D cuboid drag/resize/rotate & draw preview events on Canvas3d
     useEffect(() => {
         if (!canvasInstance || !canvasReady) return undefined;
@@ -252,12 +350,16 @@ export default function M44QCPanel(): JSX.Element | null {
         };
     }, [canvasInstance, canvasReady]);
 
+    // Clear live overrides & 3D missing-car target hint whenever annotations change (e.g. new cuboid drawn)
     useEffect(() => {
         m44Store.setLivePointsOverride(null);
         m44Store.setDrawPreviewPoints(null);
+        if (!snap.pendingFocusTarget) {
+            canvasInstance?.clearTargetHint();
+        }
     }, [annotations, frameNumber]);
 
-    // Complete cross-frame jump & auto-focus once target frame finishes loading
+    // Complete cross-frame jump & auto-focus (both existing cuboid AND missing reference car 3D cluster!)
     useEffect(() => {
         const target = snap.pendingFocusTarget;
         if (!target) return;
@@ -278,6 +380,16 @@ export default function M44QCPanel(): JSX.Element | null {
                     dispatch(collapseObjectItems([state], false));
                 });
             }
+        } else if (target.veloTarget && canvasInstance) {
+            dispatch(activateObject(null, null, null));
+            canvasInstance.activate(null);
+            const vt = target.veloTarget;
+            canvasInstance.focusPosition(vt.x, vt.y, vt.z, {
+                l: vt.l,
+                w: vt.w,
+                h: vt.h,
+                rz: vt.rz,
+            });
         }
     }, [snap.pendingFocusTarget, frameNumber, frameFetching, canvasReady, canvasInstance, annotations, dispatch]);
 
@@ -298,7 +410,7 @@ export default function M44QCPanel(): JSX.Element | null {
                     }
                 })
                 .catch(() => {
-                    // Handled by ContextImage component
+                    // Handled by ContextImage
                 });
         }
         return () => {
@@ -319,13 +431,7 @@ export default function M44QCPanel(): JSX.Element | null {
         };
     }, [frameStem, snap.datasetRevision, snap.checkTrigger]);
 
-    useEffect(() => {
-        if (snap.checkTrigger > 0) {
-            setMinimized(false);
-        }
-    }, [snap.checkTrigger]);
-
-    // Live evaluation of the currently open frame (updates at 60fps while dragging!)
+    // Live evaluation of the currently open frame
     const currentFrameReport = useMemo((): M44FrameReport => {
         if (resolvedFrame.error) {
             return evaluateSingleFrameReport({
@@ -352,7 +458,9 @@ export default function M44QCPanel(): JSX.Element | null {
                 allowedLabelIds: cuboidLabels.length > 0 ? allowedSet : null,
                 livePointsOverride: snap.livePointsOverride,
             });
-            const activeScene = snap.hasRunCheck ? resolvedFrame.scene : null;
+            const activeScene = (snap.hasRunCheck || snap.indexedFrameCount.labels > 0) ?
+                resolvedFrame.scene :
+                null;
             return evaluateSingleFrameReport({
                 frameNumber,
                 frameStem,
@@ -380,11 +488,13 @@ export default function M44QCPanel(): JSX.Element | null {
         cuboidLabels.length,
         snap.livePointsOverride,
         snap.hasRunCheck,
+        snap.indexedFrameCount.labels,
     ]);
 
-    // Automatic Full-Task Multi-Frame Scanner across all other frames in the job
+    // Automatic Full-Task Multi-Frame Scanner
     useEffect(() => {
-        if (!jobInstance || !snap.hasRunCheck || snap.indexedFrameCount.labels === 0) {
+        const shouldEvaluate = snap.hasRunCheck || snap.indexedFrameCount.labels > 0;
+        if (!jobInstance || !shouldEvaluate || snap.indexedFrameCount.labels === 0) {
             setOtherFrameReports({});
             setScanningProgress(null);
             return undefined;
@@ -407,7 +517,6 @@ export default function M44QCPanel(): JSX.Element | null {
                 if (cancelled) return;
                 const desc = others[idx];
 
-                // Sequentially fetch contextImage dimensions once per frame stem if needed
                 if (
                     desc.relatedFiles > 0 &&
                     desc.stem &&
@@ -421,7 +530,7 @@ export default function M44QCPanel(): JSX.Element | null {
                             m44Store.registerContextBitmaps(desc.stem, bitmaps);
                         }
                     } catch {
-                        // Fall back to default KITTI 1242x375 dimensions if context image unavailable
+                        // Fallback to default KITTI 1242x375
                     }
                 }
 
@@ -492,7 +601,7 @@ export default function M44QCPanel(): JSX.Element | null {
         manualScanSeq,
     ]);
 
-    // Merge live current frame + scanned other frames into unified Full-Task Report
+    // Merge live current frame + scanned other frames
     const fullTaskReport = useMemo((): M44FullTaskReport => {
         const orderedFrames: M44FrameReport[] = allFrameDescriptors.map((desc) => {
             if (desc.frameNumber === frameNumber) {
@@ -509,7 +618,23 @@ export default function M44QCPanel(): JSX.Element | null {
         return buildFullTaskReport(orderedFrames);
     }, [allFrameDescriptors, frameNumber, currentFrameReport, otherFrameReports]);
 
-    // Publish live overlay state for CVAT's 2D ContextImage panel
+    const extendedStats = useMemo(() => {
+        const paired = fullTaskReport.allRows.filter((r) => r.row.score !== undefined);
+        const vol3d = computeSimpleStats(
+            paired.map((r) => r.iou3d).filter((v): v is number => v !== null),
+        );
+        const norm2dPct = computeSimpleStats(
+            paired
+                .map((r) => (r.row.norm !== undefined ? r.row.norm * 100 : null))
+                .filter((v): v is number => v !== null),
+        );
+        const yawDeg = computeSimpleStats(
+            paired.map((r) => r.yawErrorDeg).filter((v): v is number => v !== null),
+        );
+        return { vol3d, norm2dPct, yawDeg };
+    }, [fullTaskReport.allRows]);
+
+    // Publish live overlay state for CVAT's 2D ContextImage panel & Live HUD
     useEffect(() => {
         m44Store.setOverlayState({
             frameNumber,
@@ -532,9 +657,19 @@ export default function M44QCPanel(): JSX.Element | null {
         currentFrameReport.rawResults[snap.selectedRowIndex] :
         null;
 
+    const activeEnrichedRow = useMemo((): M44EnrichedRow | null => {
+        if (snap.selectedRowIndex >= 0 && snap.selectedRowIndex < currentFrameReport.rows.length) {
+            return currentFrameReport.rows[snap.selectedRowIndex];
+        }
+        if (activatedStateID !== null) {
+            return currentFrameReport.rows.find((r) => r.row.o?.clientID === activatedStateID) || null;
+        }
+        return null;
+    }, [snap.selectedRowIndex, currentFrameReport.rows, activatedStateID]);
+
     useEffect(() => {
         const cv = previewCanvasRef.current;
-        if (!cv || !snap.panelOpen || minimized || !showCameraPreview) return;
+        if (!cv || !snap.panelOpen || minimized || viewMode !== 'report' || !showCameraPreview) return;
         const ctx = cv.getContext('2d');
         if (!ctx) return;
 
@@ -546,9 +681,9 @@ export default function M44QCPanel(): JSX.Element | null {
         if (resolvedFrame.imageSource) {
             ctx.drawImage(resolvedFrame.imageSource, 0, 0);
         } else {
-            ctx.fillStyle = '#263a3e';
+            ctx.fillStyle = '#1f1f1f';
             ctx.fillRect(0, 0, w, h);
-            ctx.fillStyle = '#374943';
+            ctx.fillStyle = '#2d2d2d';
             ctx.fillRect(0, Math.round(h * 0.43), w, Math.round(h * 0.57));
         }
 
@@ -561,6 +696,7 @@ export default function M44QCPanel(): JSX.Element | null {
     }, [
         snap.panelOpen,
         minimized,
+        viewMode,
         showCameraPreview,
         resolvedFrame,
         currentFrameReport.cuboids,
@@ -612,20 +748,54 @@ export default function M44QCPanel(): JSX.Element | null {
         }
     }, []);
 
-    const handleJumpToEnrichedRow = useCallback((item: M44EnrichedRow): void => {
+    // Compute 3D Velodyne coordinates for missing reference car (`Chưa có cặp xác nhận`)
+    const computeMissingCarVeloHint = useCallback((item: M44EnrichedRow): M44VeloTargetHint | null => {
+        if (item.row.o || !item.row.r) return null;
+        const frameScene = item.frameNumber === frameNumber ?
+            resolvedFrame.scene :
+            otherFrameReports[item.frameNumber]?.scene || null;
+        const calib = frameScene || resolvedFrame.calibOnly;
+        const ref = item.row.r;
+        const { pos, rz } = invertCameraToVelodyne(calib, ref.center, ref.ry ?? 0);
+        return {
+            x: pos[0],
+            y: pos[1],
+            z: pos[2],
+            l: ref.length || 4.2,
+            w: ref.width ?? 1.8,
+            h: ref.height ?? 1.55,
+            rz,
+        };
+    }, [frameNumber, resolvedFrame.scene, resolvedFrame.calibOnly, otherFrameReports]);
+
+    const focusEnrichedRow = useCallback((item: M44EnrichedRow, forceSelect = false): void => {
+        lastNavAnchorRef.current = {
+            frameNumber: item.frameNumber,
+            rowIndexInFrame: item.rowIndexInFrame,
+        };
         const clientID = item.row.o?.clientID ?? null;
+        const veloTarget = clientID === null ? computeMissingCarVeloHint(item) : null;
+
         if (item.frameNumber !== frameNumber) {
             m44Store.setPendingFocusTarget({
                 frameNumber: item.frameNumber,
                 clientID,
                 rowIndexInFrame: item.rowIndexInFrame,
+                veloTarget,
             });
             dispatch(changeFrameAsync(item.frameNumber) as any);
             return;
         }
 
-        const nextIndex = snap.selectedRowIndex === item.rowIndexInFrame ? -1 : item.rowIndexInFrame;
+        const nextIndex = (!forceSelect && snap.selectedRowIndex === item.rowIndexInFrame) ?
+            -1 :
+            item.rowIndexInFrame;
         m44Store.setSelectedRow(nextIndex, nextIndex === -1 ? null : clientID);
+
+        if (nextIndex === -1) {
+            canvasInstance?.clearTargetHint();
+            return;
+        }
 
         if (clientID !== null) {
             dispatch(activateObject(clientID, null, null));
@@ -639,8 +809,102 @@ export default function M44QCPanel(): JSX.Element | null {
                     dispatch(collapseObjectItems([state], false));
                 });
             }
+        } else if (veloTarget && canvasInstance) {
+            dispatch(activateObject(null, null, null));
+            canvasInstance.activate(null);
+            canvasInstance.focusPosition(veloTarget.x, veloTarget.y, veloTarget.z, {
+                l: veloTarget.l,
+                w: veloTarget.w,
+                h: veloTarget.h,
+                rz: veloTarget.rz,
+            });
         }
-    }, [frameNumber, snap.selectedRowIndex, dispatch, canvasInstance, annotations]);
+    }, [frameNumber, snap.selectedRowIndex, dispatch, canvasInstance, annotations, computeMissingCarVeloHint]);
+
+    const activeErrorIndex = useMemo((): number => (
+        fullTaskReport.actionRows.findIndex((item) => (
+            item.frameNumber === frameNumber && (
+                snap.selectedRowIndex === item.rowIndexInFrame || (
+                    snap.selectedRowIndex === -1 &&
+                    item.row.o?.clientID !== undefined &&
+                    item.row.o.clientID === activatedStateID
+                )
+            )
+        ))
+    ), [fullTaskReport.actionRows, frameNumber, snap.selectedRowIndex, activatedStateID]);
+
+    const handleStepError = useCallback((direction: -1 | 1): void => {
+        const queue = fullTaskReport.actionRows;
+        if (!queue.length) return;
+
+        let targetIdx = 0;
+        if (activeErrorIndex >= 0) {
+            targetIdx = (activeErrorIndex + direction + queue.length) % queue.length;
+        } else {
+            const anchor = lastNavAnchorRef.current.frameNumber >= 0 ?
+                lastNavAnchorRef.current :
+                { frameNumber, rowIndexInFrame: snap.selectedRowIndex };
+
+            if (direction > 0) {
+                const afterIdx = queue.findIndex((it) => (
+                    it.frameNumber > anchor.frameNumber ||
+                    (it.frameNumber === anchor.frameNumber && it.rowIndexInFrame > anchor.rowIndexInFrame)
+                ));
+                targetIdx = afterIdx >= 0 ? afterIdx : 0;
+            } else {
+                let beforeIdx = -1;
+                for (let i = queue.length - 1; i >= 0; i--) {
+                    const it = queue[i];
+                    if (
+                        it.frameNumber < anchor.frameNumber ||
+                        (it.frameNumber === anchor.frameNumber && it.rowIndexInFrame < anchor.rowIndexInFrame)
+                    ) {
+                        beforeIdx = i;
+                        break;
+                    }
+                }
+                targetIdx = beforeIdx >= 0 ? beforeIdx : queue.length - 1;
+            }
+        }
+
+        const targetItem = queue[targetIdx];
+        if (!targetItem) return;
+
+        setTabMode('needs_fix');
+        focusEnrichedRow(targetItem, true);
+
+        requestAnimationFrame(() => {
+            const el = document.getElementById(
+                `cvat-m44-row-${targetItem.frameNumber}-${targetItem.rowIndexInFrame}`,
+            );
+            el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        });
+    }, [fullTaskReport.actionRows, activeErrorIndex, frameNumber, snap.selectedRowIndex, focusEnrichedRow]);
+
+    useEffect(() => {
+        const onKeyDown = (evt: KeyboardEvent): void => {
+            if (!evt.altKey || evt.ctrlKey || evt.metaKey || evt.shiftKey) return;
+            const target = evt.target as HTMLElement | null;
+            if (target) {
+                const tag = target.tagName;
+                if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+                    return;
+                }
+            }
+            if (evt.code === 'BracketLeft' && fullTaskReport.actionRows.length > 0) {
+                evt.preventDefault();
+                handleStepError(-1);
+            } else if (evt.code === 'BracketRight' && fullTaskReport.actionRows.length > 0) {
+                evt.preventDefault();
+                handleStepError(1);
+            }
+        };
+
+        window.addEventListener('keydown', onKeyDown);
+        return () => {
+            window.removeEventListener('keydown', onKeyDown);
+        };
+    }, [fullTaskReport.actionRows.length, handleStepError]);
 
     const handleDownloadFullCsv = useCallback((): void => {
         if (!fullTaskReport.allRows.length) return;
@@ -671,10 +935,11 @@ export default function M44QCPanel(): JSX.Element | null {
         return null;
     }
 
-    const panelClassNames = [
-        'cvat-m44-qc-panel',
-        sidebarCollapsed ? 'cvat-m44-qc-panel-sidebar-collapsed' : '',
-        minimized ? 'cvat-m44-qc-panel-minimized' : '',
+    const consoleCls = [
+        'cvat-m44-console',
+        viewMode === 'report' ? 'is-report-mode' : '',
+        sidebarCollapsed ? 'is-sidebar-collapsed' : '',
+        minimized ? 'is-minimized' : '',
     ].filter(Boolean).join(' ');
 
     const displayedRows: M44EnrichedRow[] = (() => {
@@ -684,104 +949,253 @@ export default function M44QCPanel(): JSX.Element | null {
     })();
 
     const me = fullTaskReport.mismatchEval;
-    const activeDetailText = activeRow ?
-        `Đang chọn ở Frame #${frameNumber}: ${activeRow.o?.id || activeRow.r?.id || ''} · ${activeRow.status}` :
-        'Bấm vào bất kỳ dòng nào bên dưới để tự động chuyển tới đúng Frame và hội tụ đúng Box cần sửa trên LiDAR.';
+    const pilotDelta = (me.pilotControlledRecallPct !== null && me.baselineNaiveIou50Pct !== null) ?
+        me.pilotControlledRecallPct - me.baselineNaiveIou50Pct :
+        null;
+
+    const consoleStyle: React.CSSProperties = (dragOffset.dx !== 0 || dragOffset.dy !== 0) ?
+        { transform: `translate(${dragOffset.dx}px, ${dragOffset.dy}px)` } :
+        {};
 
     return (
-        <div className={panelClassNames}>
-            <div className='cvat-m44-qc-header'>
-                <div className='cvat-m44-qc-header-title'>
-                    <span>M44 · Kiểm tra & Báo cáo toàn Task</span>
-                    <span className='cvat-m44-qc-badge'>
-                        {`Frame #${frameNumber} (${frameStem || '—'}) · ` +
-                            `Đã đối chiếu ${fullTaskReport.framesEvaluated}/${fullTaskReport.framesTotal} frame`}
+        <div className={consoleCls} style={consoleStyle}>
+            <input
+                ref={refLabelInputRef}
+                type='file'
+                accept='.zip,.txt'
+                multiple
+                style={{ display: 'none' }}
+                onChange={handleReferenceUpload}
+            />
+            <input
+                ref={dirInputRef}
+                type='file'
+                multiple
+                style={{ display: 'none' }}
+                onChange={handleDirectorySelect}
+            />
+            <input
+                ref={calibInputRef}
+                type='file'
+                accept='.zip,.txt'
+                multiple
+                style={{ display: 'none' }}
+                onChange={handleCalibSelect}
+            />
+
+            {/* Window Title Bar */}
+            <div
+                className='cvat-m44-console-header'
+                onMouseDown={handleHeaderMouseDown}
+                onDoubleClick={() => setDragOffset({ dx: 0, dy: 0 })}
+                title='Kéo thanh tiêu đề để di chuyển cửa sổ (Nhấp đúp để đặt lại vị trí)'
+            >
+                <div className='cvat-m44-console-title'>
+                    <span>Kiểm định M44 (2D–3D)</span>
+                    <span className='cvat-m44-header-meta'>
+                        {`#${frameNumber} (${frameStem || '—'}) · Quét ${fullTaskReport.framesEvaluated}/${fullTaskReport.framesTotal}`}
                     </span>
                 </div>
-                <div className='cvat-m44-qc-header-actions'>
-                    {!minimized && (
-                        <Button
-                            size='small'
-                            type='text'
-                            style={{ color: '#fff' }}
-                            icon={showCameraPreview ? <EyeInvisibleOutlined /> : <EyeOutlined />}
-                            onClick={() => setShowCameraPreview((prev) => !prev)}
-                            title='Ẩn/hiện khung ảnh phóng to trong bảng M44'
-                        />
+
+                <div className='cvat-m44-console-header-right'>
+                    {fullTaskReport.framesEvaluated > 0 && (
+                        <div className='cvat-m44-stepper'>
+                            <CVATTooltip title='Lỗi trước (Alt + [)'>
+                                <Button
+                                    size='small'
+                                    type='text'
+                                    style={{ height: 20, padding: '0 4px' }}
+                                    icon={<LeftOutlined />}
+                                    disabled={fullTaskReport.actionRows.length === 0}
+                                    onClick={() => handleStepError(-1)}
+                                />
+                            </CVATTooltip>
+                            <span
+                                className={
+                                    `cvat-m44-stepper-count ${fullTaskReport.actionRows.length > 0 ?
+                                        'is-error' :
+                                        'is-ok'}`
+                                }
+                            >
+                                {fullTaskReport.actionRows.length > 0 ? (
+                                    activeErrorIndex >= 0 ?
+                                        `${activeErrorIndex + 1}/${fullTaskReport.actionRows.length} lỗi` :
+                                        `${fullTaskReport.actionRows.length} lỗi`
+                                ) : (
+                                    `0 lỗi (${fullTaskReport.passCount}/${fullTaskReport.totalRefCars})`
+                                )}
+                            </span>
+                            <CVATTooltip title='Lỗi tiếp theo (Alt + ])'>
+                                <Button
+                                    size='small'
+                                    type='text'
+                                    style={{ height: 20, padding: '0 4px' }}
+                                    icon={<RightOutlined />}
+                                    disabled={fullTaskReport.actionRows.length === 0}
+                                    onClick={() => handleStepError(1)}
+                                />
+                            </CVATTooltip>
+                        </div>
                     )}
-                    <Button
-                        size='small'
-                        type='text'
-                        style={{ color: '#fff' }}
-                        icon={minimized ? <PlusOutlined /> : <MinusOutlined />}
-                        onClick={() => setMinimized((prev) => !prev)}
-                        title={minimized ? 'Mở rộng bảng M44' : 'Thu gọn bảng M44'}
-                    />
-                    <Button
-                        size='small'
-                        type='text'
-                        style={{ color: '#fff' }}
-                        icon={<CloseOutlined />}
-                        onClick={() => m44Store.setPanelOpen(false)}
-                        title='Đóng bảng M44'
-                    />
+
+                    {!minimized && viewMode === 'report' && fullTaskReport.framesEvaluated > 0 && (
+                        <CVATTooltip title={summaryOpen ? 'Thu gọn 2 bảng phân phối' : 'Mở rộng 2 bảng phân phối'}>
+                            <button
+                                type='button'
+                                className={`cvat-m44-win-btn ${summaryOpen ? 'is-active' : ''}`}
+                                onClick={() => setSummaryOpen((v) => !v)}
+                            >
+                                {summaryOpen ? <UpOutlined /> : <DownOutlined />}
+                            </button>
+                        </CVATTooltip>
+                    )}
+
+                    {!minimized && viewMode === 'report' && (
+                        <CVATTooltip title='Ẩn / Hiện khung ảnh đối chiếu 2D'>
+                            <button
+                                type='button'
+                                className={`cvat-m44-win-btn ${showCameraPreview ? 'is-active' : ''}`}
+                                onClick={() => setShowCameraPreview((v) => !v)}
+                            >
+                                {showCameraPreview ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+                            </button>
+                        </CVATTooltip>
+                    )}
+
+                    <CVATTooltip title={minimized ? 'Mở rộng cửa sổ' : 'Thu gọn cửa sổ'}>
+                        <button
+                            type='button'
+                            className='cvat-m44-win-btn'
+                            onClick={() => setMinimized((v) => !v)}
+                        >
+                            {minimized ? <PlusOutlined /> : <MinusOutlined />}
+                        </button>
+                    </CVATTooltip>
+
+                    <CVATTooltip title='Đóng'>
+                        <button
+                            type='button'
+                            className='cvat-m44-win-btn'
+                            onClick={() => m44Store.setPanelOpen(false)}
+                        >
+                            <CloseOutlined />
+                        </button>
+                    </CVATTooltip>
                 </div>
             </div>
 
             {!minimized && (
-                <div className='cvat-m44-qc-body'>
-                    <div className='cvat-m44-qc-config'>
-                        <div className='cvat-m44-qc-toolbar'>
-                            <div className='cvat-m44-qc-toolbar-group'>
-                                <input
-                                    ref={refLabelInputRef}
-                                    type='file'
-                                    accept='.zip,.txt'
-                                    multiple
-                                    style={{ display: 'none' }}
-                                    onChange={handleReferenceUpload}
-                                />
-                                <Button
-                                    size='small'
-                                    type='primary'
-                                    icon={<FileZipOutlined />}
-                                    onClick={() => refLabelInputRef.current?.click()}
-                                >
-                                    Tải mẫu label toàn Task (.zip / nhiều .txt)
-                                </Button>
-                                <input
-                                    ref={dirInputRef}
-                                    type='file'
-                                    multiple
-                                    style={{ display: 'none' }}
-                                    onChange={handleDirectorySelect}
-                                />
-                                <Button
-                                    size='small'
-                                    icon={<FolderOpenOutlined />}
-                                    onClick={() => dirInputRef.current?.click()}
-                                >
-                                    Chọn thư mục mẫu
-                                </Button>
-                                {snap.indexedFrameCount.labels > 0 && (
+                <>
+                    {/* 2-Tab Mode Bar: Compact Fix Mode vs Full Report & Parameters Mode */}
+                    <div className='cvat-m44-mode-bar'>
+                        <div className='cvat-m44-mode-tabs'>
+                            <button
+                                type='button'
+                                className={`cvat-m44-mode-tab ${viewMode === 'fix' ? 'is-active' : ''}`}
+                                onClick={() => setViewMode('fix')}
+                            >
+                                <ToolOutlined />
+                                <span>Rà soát & Sửa lỗi</span>
+                                {fullTaskReport.framesEvaluated > 0 && (
+                                    <span
+                                        className={
+                                            `cvat-m44-mode-badge ${fullTaskReport.actionRows.length > 0 ?
+                                                'is-err' :
+                                                'is-ok'}`
+                                        }
+                                    >
+                                        {fullTaskReport.actionRows.length}
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type='button'
+                                className={`cvat-m44-mode-tab ${viewMode === 'report' ? 'is-active' : ''}`}
+                                onClick={() => setViewMode('report')}
+                            >
+                                <BarChartOutlined />
+                                <span>Báo cáo & Thông số đối chiếu</span>
+                            </button>
+                        </div>
+
+                        <div className='cvat-m44-toolbar-group'>
+                            <Button
+                                size='small'
+                                type='text'
+                                icon={<DownloadOutlined />}
+                                disabled={!fullTaskReport.allRows.length}
+                                onClick={handleDownloadFullCsv}
+                                title='Xuất bảng điểm CSV toàn Task'
+                            >
+                                CSV
+                            </Button>
+                            <Button
+                                size='small'
+                                type='text'
+                                icon={<FileMarkdownOutlined />}
+                                disabled={fullTaskReport.framesEvaluated === 0}
+                                onClick={handleDownloadMarkdownReport}
+                                title='Xuất báo cáo tổng hợp Baseline → Pilot (.md)'
+                            >
+                                .MD
+                            </Button>
+                        </div>
+                    </div>
+
+                    {/* Data Source & Filter Toolbar */}
+                    <div className='cvat-m44-toolbar-bar'>
+                        <div className='cvat-m44-toolbar-group'>
+                            <span className='cvat-m44-toolbar-label'>Mẫu:</span>
+                            <Button
+                                size='small'
+                                type={snap.indexedFrameCount.labels === 0 ? 'primary' : 'default'}
+                                icon={<UploadOutlined />}
+                                onClick={() => refLabelInputRef.current?.click()}
+                            >
+                                .zip / .txt
+                            </Button>
+                            <Button
+                                size='small'
+                                icon={<FolderOpenOutlined />}
+                                onClick={() => dirInputRef.current?.click()}
+                            >
+                                Thư mục
+                            </Button>
+                            <span className='cvat-m44-toolbar-status'>
+                                {`${snap.indexedFrameCount.labels}f`}
+                            </span>
+                            {snap.indexedFrameCount.labels > 0 && (
+                                <CVATTooltip title='Xóa nhãn mẫu đã nạp'>
                                     <Button
                                         size='small'
                                         icon={<DeleteOutlined />}
                                         onClick={() => m44Store.clearReferenceLabels()}
-                                    >
-                                        Xóa mẫu
-                                    </Button>
-                                )}
-                            </div>
+                                    />
+                                </CVATTooltip>
+                            )}
 
-                            {cuboidLabels.length > 0 && (
-                                <div className='cvat-m44-qc-toolbar-group'>
-                                    <span className='cvat-m44-qc-muted'>Nhãn ô tô:</span>
+                            <span className='cvat-m44-toolbar-sep' />
+
+                            <CVATTooltip title='Đổi tệp hiệu chuẩn Calib (.txt / .zip)'>
+                                <Button size='small' onClick={() => calibInputRef.current?.click()}>
+                                    {resolvedFrame.usingDefaultCalib ? 'Calib: Mặc định' : 'Calib: Riêng'}
+                                </Button>
+                            </CVATTooltip>
+                            {!resolvedFrame.usingDefaultCalib && (
+                                <Button size='small' onClick={() => m44Store.resetCustomCalib()}>
+                                    Đặt lại
+                                </Button>
+                            )}
+
+                            {viewMode === 'report' && cuboidLabels.length > 0 && (
+                                <>
+                                    <span className='cvat-m44-toolbar-sep' />
                                     <Select
                                         mode='multiple'
                                         size='small'
-                                        style={{ minWidth: 125 }}
-                                        placeholder='Chọn nhãn ô tô'
+                                        style={{ minWidth: 105 }}
+                                        placeholder='Lớp Cuboid'
                                         value={effectiveLabelIds}
                                         onChange={(vals: number[]) => m44Store.setCustomLabelIds(vals)}
                                         options={cuboidLabels.map((l) => ({
@@ -789,358 +1203,696 @@ export default function M44QCPanel(): JSX.Element | null {
                                             label: l.name,
                                         }))}
                                     />
-                                </div>
+                                </>
                             )}
                         </div>
 
-                        <details style={{ marginTop: 6 }}>
-                            <summary className='cvat-m44-qc-muted'>
-                                {`Đã nạp ${snap.indexedFrameCount.labels} frame mẫu · ` +
-                                    'Hiệu chuẩn calib đang dùng: ' +
-                                    `${resolvedFrame.usingDefaultCalib ? 'KITTI chuẩn mặc định' : 'calib riêng'}`}
-                            </summary>
-                            <div className='cvat-m44-qc-toolbar' style={{ marginTop: 6 }}>
-                                <div className='cvat-m44-qc-toolbar-group'>
-                                    <input
-                                        ref={calibInputRef}
-                                        type='file'
-                                        accept='.zip,.txt'
-                                        multiple
-                                        style={{ display: 'none' }}
-                                        onChange={handleCalibSelect}
-                                    />
-                                    <Button
-                                        size='small'
-                                        icon={<UploadOutlined />}
-                                        onClick={() => calibInputRef.current?.click()}
-                                    >
-                                        Nạp calib (.zip / .txt) riêng
-                                    </Button>
-                                    {!resolvedFrame.usingDefaultCalib && (
-                                        <Button
-                                            size='small'
-                                            onClick={() => m44Store.resetCustomCalib()}
-                                        >
-                                            Về calib KITTI mặc định
-                                        </Button>
-                                    )}
-                                </div>
-                            </div>
-                        </details>
+                        <div className='cvat-m44-toolbar-group'>
+                            <Button
+                                size='small'
+                                icon={<SyncOutlined spin={scanningProgress !== null} />}
+                                disabled={snap.indexedFrameCount.labels === 0}
+                                onClick={() => setManualScanSeq((v) => v + 1)}
+                            >
+                                Quét lại
+                            </Button>
+                        </div>
+                    </div>
 
-                        {snap.notice && (
-                            <div className='cvat-m44-qc-muted' style={{ marginTop: 5 }} role='status'>
-                                {snap.notice}
+                    <div className='cvat-m44-console-body cvat-scrollbar'>
+                        {(snap.notice || scanningProgress) && (
+                            <div className='cvat-m44-notice-bar' role='status'>
+                                <span>{snap.notice}</span>
+                                {scanningProgress && (
+                                    <span>
+                                        <Spin size='small' style={{ marginRight: 6 }} />
+                                        {`Đang quét ${scanningProgress.done}/${scanningProgress.total} frame...`}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+
+                        {currentFrameReport.error && (
+                            <div className='cvat-m44-error-bar' role='alert'>
+                                {currentFrameReport.error}
+                            </div>
+                        )}
+
+                        {fullTaskReport.framesEvaluated > 0 ? (
+                            <>
+                                {/* TAB 1 (COMPACT FIX MODE): 1-Line Summary + Zero-Horizontal-Scroll Fix Queue */}
+                                {viewMode === 'fix' ? (
+                                    <>
+                                        <div className='cvat-m44-compact-strip'>
+                                            <div className='cvat-m44-compact-metric'>
+                                                <span className='k'>Đạt chuẩn</span>
+                                                <span
+                                                    className={
+                                                        `v ${fullTaskReport.needsFixBoxCount === 0 ?
+                                                            'is-ok' :
+                                                            'is-err'}`
+                                                    }
+                                                >
+                                                    {`${fullTaskReport.passCount}/${fullTaskReport.totalRefCars}`}
+                                                </span>
+                                            </div>
+                                            <div className='cvat-m44-compact-metric'>
+                                                <span className='k'>Consistency TB</span>
+                                                <span className='v'>
+                                                    {fmt(fullTaskReport.consistencyScoreStats.mean, 1)}
+                                                </span>
+                                            </div>
+                                            <div className='cvat-m44-compact-metric'>
+                                                <span className='k'>Sai số 8 đỉnh</span>
+                                                <span className='v'>
+                                                    {`${fmt(fullTaskReport.reproj8PtsStats.mean, 1)} px`}
+                                                </span>
+                                            </div>
+                                            <div className='cvat-m44-compact-metric'>
+                                                <span className='k'>Mismatch Recall</span>
+                                                <span className='v'>
+                                                    {me.liveMismatchRecallPct !== null ?
+                                                        `${me.liveMismatchRecallPct.toFixed(1)}%` :
+                                                        `${fmt(me.pilotControlledRecallPct, 1)}%`}
+                                                </span>
+                                            </div>
+                                            <Button
+                                                size='small'
+                                                type='link'
+                                                style={{ padding: 0 }}
+                                                onClick={() => setViewMode('report')}
+                                            >
+                                                Chi tiết →
+                                            </Button>
+                                        </div>
+
+                                        <div className='cvat-m44-frames-bar'>
+                                            {fullTaskReport.frames.map((fr) => {
+                                                let stateCls = '';
+                                                let summaryTxt = '—';
+                                                if (fr.hasReference) {
+                                                    if (fr.needsFixCount > 0) {
+                                                        stateCls = 'is-fix';
+                                                        summaryTxt = `${fr.needsFixCount} lỗi`;
+                                                    } else {
+                                                        stateCls = 'is-pass';
+                                                        summaryTxt = `${fr.passCount}/${fr.refCarCount}`;
+                                                    }
+                                                }
+                                                const currCls = fr.frameNumber === frameNumber ? 'is-current' : '';
+                                                return (
+                                                    <button
+                                                        key={fr.frameNumber}
+                                                        type='button'
+                                                        className={`cvat-m44-frame-tab ${stateCls} ${currCls}`.trim()}
+                                                        onClick={() => {
+                                                            if (fr.frameNumber !== frameNumber) {
+                                                                dispatch(changeFrameAsync(fr.frameNumber) as any);
+                                                            }
+                                                        }}
+                                                    >
+                                                        {`#${fr.frameNumber}·${fr.frameStem || '—'} [${summaryTxt}]`}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+
+                                        <div className='cvat-m44-filter-row'>
+                                            <Radio.Group
+                                                size='small'
+                                                value={tabMode}
+                                                onChange={(e) => setTabMode(e.target.value as ReportTabMode)}
+                                            >
+                                                <Radio.Button value='needs_fix'>
+                                                    {`Cần sửa (${fullTaskReport.actionRows.length})`}
+                                                </Radio.Button>
+                                                <Radio.Button value='current_frame'>
+                                                    {`Frame #${frameNumber} (${currentFrameReport.rows.length})`}
+                                                </Radio.Button>
+                                                <Radio.Button value='all_task'>
+                                                    {`Tất cả (${fullTaskReport.allRows.length})`}
+                                                </Radio.Button>
+                                            </Radio.Group>
+                                        </div>
+
+                                        <div className='cvat-m44-data-table-wrap cvat-scrollbar'>
+                                            <table>
+                                                <thead>
+                                                    <tr>
+                                                        <th>Frame</th>
+                                                        <th>Cặp đối tượng</th>
+                                                        <th className='is-num'>Điểm / IoU</th>
+                                                        <th>Trạng thái</th>
+                                                        <th>Nguyên nhân & Định vị LiDAR</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {displayedRows.length === 0 ? (
+                                                        <tr>
+                                                            <td colSpan={5} style={{ textAlign: 'center', padding: 14 }}>
+                                                                <Text type='secondary'>
+                                                                    {tabMode === 'needs_fix' ?
+                                                                        'Không còn lỗi trên các frame đã đối chiếu' :
+                                                                        'Không có dữ liệu trong bộ lọc'}
+                                                                </Text>
+                                                            </td>
+                                                        </tr>
+                                                    ) : (
+                                                        displayedRows.map((item, idx) => {
+                                                            const rowVals = values(item.row);
+                                                            const r = item.row;
+                                                            const severity = getRowSeverity(r);
+                                                            const isCurrentFrame = item.frameNumber === frameNumber;
+                                                            const isSelected = isCurrentFrame && (
+                                                                snap.selectedRowIndex === item.rowIndexInFrame || (
+                                                                    snap.selectedRowIndex === -1 &&
+                                                                    r.o?.clientID !== undefined &&
+                                                                    r.o.clientID === activatedStateID
+                                                                )
+                                                            );
+                                                            const rowDomId = `cvat-m44-row-${item.frameNumber}-${item.rowIndexInFrame}`;
+                                                            const rowKey = `fix-${item.frameNumber}-${r.o?.id ?? 'ref'}-` +
+                                                                `${r.r?.id ?? r.candidate?.id ?? idx}`;
+                                                            const pairTxt = rowVals[1] !== '—' ?
+                                                                `${rowVals[0]} ↔ ${rowVals[1]}` :
+                                                                rowVals[0];
+                                                            const scoreIouTxt = rowVals[2] !== '—' ?
+                                                                `${rowVals[2]} (${rowVals[3]})` :
+                                                                '—';
+
+                                                            return (
+                                                                <tr
+                                                                    id={rowDomId}
+                                                                    key={rowKey}
+                                                                    className={isSelected ? 'is-selected' : ''}
+                                                                    onClick={() => focusEnrichedRow(item)}
+                                                                >
+                                                                    <td className='is-mono'>
+                                                                        <AimOutlined style={{ marginRight: 4, color: '#1890ff' }} />
+                                                                        {`#${item.frameNumber}·${item.frameStem || '—'}`}
+                                                                    </td>
+                                                                    <td className='is-mono'>
+                                                                        <strong>{pairTxt}</strong>
+                                                                    </td>
+                                                                    <td className='is-num'>{scoreIouTxt}</td>
+                                                                    <td>
+                                                                        <Tag
+                                                                            color={getTagColor(severity)}
+                                                                            className='cvat-m44-status-tag'
+                                                                        >
+                                                                            {rowVals[6]}
+                                                                        </Tag>
+                                                                    </td>
+                                                                    <td className='cvat-m44-diag-cell'>
+                                                                        {item.fixReasons.join('; ') || 'Khớp ngưỡng chuẩn'}
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </>
+                                ) : (
+                                    /* TAB 2 (FULL REPORT & COMPARISON PARAMETERS MODE) */
+                                    <>
+                                        {summaryOpen && (
+                                            <div className='cvat-m44-report-grid'>
+                                                <div className='cvat-m44-spec-box'>
+                                                    <div className='cvat-m44-spec-box-header'>
+                                                        <span>Bảng 1 · Phân phối Chỉ số Đo Hình học & Nhất quán</span>
+                                                        <Text type='secondary' style={{ fontSize: 11, fontWeight: 400 }}>
+                                                            {`${fullTaskReport.pairedCount} cặp ghép xác nhận`}
+                                                        </Text>
+                                                    </div>
+                                                    <table className='cvat-m44-spec-table'>
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Chỉ số so sánh</th>
+                                                                <th className='is-num'>Mean</th>
+                                                                <th className='is-num'>Median</th>
+                                                                <th className='is-num'>P90</th>
+                                                                <th className='is-num'>Min – Max</th>
+                                                                <th>Chuẩn nghiệm thu</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <tr>
+                                                                <td><strong>Consistency Score</strong> (0–100)</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.consistencyScoreStats.mean, 1)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.consistencyScoreStats.median, 1)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.consistencyScoreStats.p90, 1)}</td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.consistencyScoreStats, 1)}</td>
+                                                                <td className='is-mono'>100×IoU ≥ 60.0</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td><strong>IoU 2D</strong> (Chiếu 3D ↔ Mẫu 2D)</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.iou2dStats.mean, 3)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.iou2dStats.median, 3)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.iou2dStats.p90, 3)}</td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.iou2dStats, 3)}</td>
+                                                                <td className='is-mono'>IoU ≥ 0.600</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td><strong>BEV IoU 3D / Vol IoU 3D</strong></td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.bevIou3dStats.mean, 3)} / ${fmt(extendedStats.vol3d.mean, 3)}`}
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.bevIou3dStats.median, 3)} / ${fmt(extendedStats.vol3d.median, 3)}`}
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.bevIou3dStats.p90, 3)} / ${fmt(extendedStats.vol3d.p90, 3)}`}
+                                                                </td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.bevIou3dStats, 3)}</td>
+                                                                <td className='is-mono'>Mặt bằng / Thể tích</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td><strong>Reprojection Error 8 đỉnh</strong> (px)</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.reproj8PtsStats.mean, 1)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.reproj8PtsStats.median, 1)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.reproj8PtsStats.p90, 1)}</td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.reproj8PtsStats, 1)}</td>
+                                                                <td className='is-mono'>Sai số 8 góc chiếu</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td><strong>Sai lệch 4 cạnh Bbox</strong> (px)</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.edge4SidesStats.mean, 1)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.edge4SidesStats.median, 1)}</td>
+                                                                <td className='is-num'>{fmt(fullTaskReport.edge4SidesStats.p90, 1)}</td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.edge4SidesStats, 1)}</td>
+                                                                <td className='is-mono'>TB |Δx1,y1,x2,y2|</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td><strong>Độ lệch tâm 2D</strong> (px / % chéo)</td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.center2dPxStats.mean, 1)} / ${fmt(extendedStats.norm2dPct.mean, 1)}%`}
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.center2dPxStats.median, 1)} / ${fmt(extendedStats.norm2dPct.median, 1)}%`}
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.center2dPxStats.p90, 1)} / ${fmt(extendedStats.norm2dPct.p90, 1)}%`}
+                                                                </td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.center2dPxStats, 1)}</td>
+                                                                <td className='is-mono'>Norm ≤ 20.0%</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td><strong>Lệch tâm 3D (m) / Góc Yaw (°)</strong></td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.center3dMStats.mean, 2)}m / ${fmt(extendedStats.yawDeg.mean, 1)}°`}
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.center3dMStats.median, 2)}m / ${fmt(extendedStats.yawDeg.median, 1)}°`}
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(fullTaskReport.center3dMStats.p90, 2)}m / ${fmt(extendedStats.yawDeg.p90, 1)}°`}
+                                                                </td>
+                                                                <td className='is-num'>{fmtRange(fullTaskReport.center3dMStats, 2)}</td>
+                                                                <td className='is-mono'>Δ3D ≤ Gate</td>
+                                                            </tr>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+
+                                                <div className='cvat-m44-spec-box'>
+                                                    <div className='cvat-m44-spec-box-header'>
+                                                        <span>Bảng 2 · Tổng hợp Kiểm định & So sánh Baseline → Pilot</span>
+                                                        <Text type='secondary' style={{ fontSize: 11, fontWeight: 400 }}>
+                                                            {`Frame lỗi: ${fullTaskReport.framesNeedingFix}/${fullTaskReport.framesEvaluated}`}
+                                                        </Text>
+                                                    </div>
+
+                                                    <div className='cvat-m44-counts-strip'>
+                                                        <div>
+                                                            <span className='cvat-m44-count-k'>Cuboid / Xe mẫu</span>
+                                                            <span className='cvat-m44-count-v'>
+                                                                {`${fullTaskReport.totalCuboids} / ${fullTaskReport.totalRefCars}`}
+                                                            </span>
+                                                        </div>
+                                                        <div>
+                                                            <span className='cvat-m44-count-k'>Đạt chuẩn</span>
+                                                            <span className='cvat-m44-count-v is-ok'>
+                                                                {`${fullTaskReport.passCount}/${fullTaskReport.totalRefCars}`}
+                                                            </span>
+                                                        </div>
+                                                        <div>
+                                                            <span className='cvat-m44-count-k'>Lệch / Thiếu box</span>
+                                                            <span
+                                                                className={
+                                                                    `cvat-m44-count-v ${(fullTaskReport.flaggedMisalignedCount +
+                                                                        fullTaskReport.missingRefCarCount) > 0 ? 'is-err' : ''}`
+                                                                }
+                                                            >
+                                                                {`${fullTaskReport.flaggedMisalignedCount} / ${fullTaskReport.missingRefCarCount}`}
+                                                            </span>
+                                                        </div>
+                                                        <div>
+                                                            <span className='cvat-m44-count-k'>Mơ hồ / Dư / 180°</span>
+                                                            <span className='cvat-m44-count-v'>
+                                                                {`${fullTaskReport.ambiguousReviewCount} / ` +
+                                                                    `${fullTaskReport.unmatchedCuboidCount} / ` +
+                                                                    `${fullTaskReport.flipped180Count}`}
+                                                            </span>
+                                                        </div>
+                                                    </div>
+
+                                                    <table className='cvat-m44-spec-table'>
+                                                        <thead>
+                                                            <tr>
+                                                                <th>Phương pháp đối chứng</th>
+                                                                <th className='is-num'>Mismatch Recall</th>
+                                                                <th className='is-num'>Precision / F1</th>
+                                                                <th>Thông số đối chiếu</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody>
+                                                            <tr>
+                                                                <td>Baseline 1 · Duyệt ngẫu nhiên 10%</td>
+                                                                <td className='is-num'>{`${fmt(me.baselineRandom10Pct, 1)}%`}</td>
+                                                                <td className='is-num'>—</td>
+                                                                <td>Kiểm mẫu thủ công 10%</td>
+                                                            </tr>
+                                                            <tr>
+                                                                <td>Baseline 2 · Ngưỡng đơn IoU &lt; 0.50</td>
+                                                                <td className='is-num'>{`${fmt(me.baselineNaiveIou50Pct, 1)}%`}</td>
+                                                                <td className='is-num'>—</td>
+                                                                <td>Bỏ sót lệch tâm & kích thước</td>
+                                                            </tr>
+                                                            <tr className='is-highlight'>
+                                                                <td><strong>Pilot M44</strong> (Tập nhiễu đối chứng)</td>
+                                                                <td className='is-num'>
+                                                                    <strong>{`${fmt(me.pilotControlledRecallPct, 1)}%`}</strong>
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {pilotDelta !== null ?
+                                                                        `${pilotDelta >= 0 ? '+' : ''}${pilotDelta.toFixed(1)}% vs B2` :
+                                                                        '—'}
+                                                                </td>
+                                                                <td className='is-mono'>
+                                                                    {`N=${me.controlledSampleCount} mẫu biến thể`}
+                                                                </td>
+                                                            </tr>
+                                                            <tr className='is-active-task'>
+                                                                <td><strong>Thực tế trên Task hiện tại</strong></td>
+                                                                <td className='is-num'>
+                                                                    <strong>
+                                                                        {me.liveMismatchRecallPct !== null ?
+                                                                            `${me.liveMismatchRecallPct.toFixed(1)}%` :
+                                                                            '100.0% (0 lỗi 3D)'}
+                                                                    </strong>
+                                                                </td>
+                                                                <td className='is-num'>
+                                                                    {`${fmt(me.livePrecisionPct, 1)}% / ${fmt(me.liveF1Pct, 1)}%`}
+                                                                </td>
+                                                                <td className='is-mono'>
+                                                                    {`TP=${me.tp} FP=${me.fp} FN=${me.fn} TN=${me.tn}`}
+                                                                </td>
+                                                            </tr>
+                                                        </tbody>
+                                                    </table>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        <div className='cvat-m44-frames-bar'>
+                                            {fullTaskReport.frames.map((fr) => {
+                                                let stateCls = '';
+                                                let summaryTxt = 'chưa có mẫu';
+                                                if (fr.hasReference) {
+                                                    if (fr.needsFixCount > 0) {
+                                                        stateCls = 'is-fix';
+                                                        summaryTxt = `${fr.needsFixCount} lỗi`;
+                                                    } else {
+                                                        stateCls = 'is-pass';
+                                                        summaryTxt = `${fr.passCount}/${fr.refCarCount} đạt`;
+                                                    }
+                                                }
+                                                const currCls = fr.frameNumber === frameNumber ? 'is-current' : '';
+                                                return (
+                                                    <button
+                                                        key={fr.frameNumber}
+                                                        type='button'
+                                                        className={`cvat-m44-frame-tab ${stateCls} ${currCls}`.trim()}
+                                                        onClick={() => {
+                                                            if (fr.frameNumber !== frameNumber) {
+                                                                dispatch(changeFrameAsync(fr.frameNumber) as any);
+                                                            }
+                                                        }}
+                                                    >
+                                                        {`#${fr.frameNumber}·${fr.frameStem || '—'} [${summaryTxt}]`}
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+
+                                        {showCameraPreview && (
+                                            <div className='cvat-m44-camera-box'>
+                                                <canvas ref={previewCanvasRef} />
+                                                <div className='cvat-m44-camera-caption'>
+                                                    <span>
+                                                        <strong style={{ color: '#d46b08', marginRight: 12 }}>
+                                                            ━ Cuboid CVAT chiếu 2D
+                                                        </strong>
+                                                        <strong style={{ color: '#389e0d' }}>
+                                                            ┄ Bbox Car mẫu (label_2)
+                                                        </strong>
+                                                    </span>
+                                                    <span style={{ fontFamily: 'Consolas, monospace' }}>
+                                                        {`Frame #${frameNumber} (${frameStem || '—'}) · ` +
+                                                            `${resolvedFrame.imageWidth}×${resolvedFrame.imageHeight} px`}
+                                                    </span>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {activeEnrichedRow && (() => {
+                                            const r = activeEnrichedRow.row;
+                                            const o = r.o;
+                                            const ref = r.r || r.candidate;
+                                            const cBox = o ?
+                                                `[${o.box.map((v) => v.toFixed(1)).join(', ')}]` :
+                                                '—';
+                                            const rBox = ref ?
+                                                `[${ref.box.map((v) => v.toFixed(1)).join(', ')}]` :
+                                                '—';
+                                            const cDims = o ?
+                                                `${o.rawPoints[6].toFixed(2)}×${o.rawPoints[7].toFixed(2)}×${o.rawPoints[8].toFixed(2)}m` :
+                                                '—';
+                                            const rDims = (ref && ref.width !== undefined && ref.height !== undefined) ?
+                                                `${ref.length.toFixed(2)}×${ref.width.toFixed(2)}×${ref.height.toFixed(2)}m` :
+                                                '—';
+                                            const dDims = activeEnrichedRow.dimDiffM ?
+                                                `Δ(${activeEnrichedRow.dimDiffM.map((d) => (d >= 0 ? `+${d.toFixed(2)}` : d.toFixed(2))).join(', ')}m)` :
+                                                '';
+                                            return (
+                                                <div className='cvat-m44-pair-inspector'>
+                                                    <div className='cvat-m44-pair-col'>
+                                                        <span className='cvat-m44-pair-col-title'>
+                                                            Đối chiếu Cặp Đang Chọn & Xếp hạng Ghép
+                                                        </span>
+                                                        <span className='cvat-m44-pair-col-line'>
+                                                            {`CVAT: ${o?.id ?? '—'} (${o?.labelName ?? '—'}) ↔ Mẫu: ${ref?.id ?? '—'}`}
+                                                        </span>
+                                                        <span className='cvat-m44-pair-col-line'>
+                                                            {`Rank ghép: ${fmt(r.rank, 3)} · Consistency: ${fmt(r.score, 1)}/100 · ${r.status}`}
+                                                        </span>
+                                                    </div>
+
+                                                    <div className='cvat-m44-pair-col'>
+                                                        <span className='cvat-m44-pair-col-title'>
+                                                            So sánh Hình chiếu 2D (CVAT vs Mẫu label_2)
+                                                        </span>
+                                                        <span className='cvat-m44-pair-col-line'>
+                                                            {`Bbox: ${cBox} vs ${rBox}`}
+                                                        </span>
+                                                        <span className='cvat-m44-pair-col-line'>
+                                                            {`IoU=${fmt(r.iou, 3)} · 8đ TB/Max=${fmt(activeEnrichedRow.reprojError8PtsPx, 1)}/` +
+                                                                `${fmt(activeEnrichedRow.reprojMaxCornerPx, 1)}px · ` +
+                                                                `4cạnh=${fmt(activeEnrichedRow.edgeErrorPx, 1)}px · ` +
+                                                                `ΔTâm=${fmt(r.px, 1)}px (${r.norm !== undefined ? `${(r.norm * 100).toFixed(1)}%` : '—'})`}
+                                                        </span>
+                                                    </div>
+
+                                                    <div className='cvat-m44-pair-col'>
+                                                        <span className='cvat-m44-pair-col-title'>
+                                                            So sánh Hình học 3D (Kích thước, Tâm, Hướng)
+                                                        </span>
+                                                        <span className='cvat-m44-pair-col-line'>
+                                                            {`L×W×H: ${cDims} vs ${rDims} ${dDims}`}
+                                                        </span>
+                                                        <span className='cvat-m44-pair-col-line'>
+                                                            {`Δ3D=${fmt(r.m, 2)}m / Gate ${fmt(r.gate, 2)}m · ` +
+                                                                `BEV=${fmt(activeEnrichedRow.bevIou3d, 3)} · ` +
+                                                                `Vol3D=${fmt(activeEnrichedRow.iou3d, 3)} · ` +
+                                                                `ΔYaw=${fmt(activeEnrichedRow.yawErrorDeg, 1)}°`}
+                                                        </span>
+                                                    </div>
+                                                </div>
+                                            );
+                                        })()}
+
+                                        <div className='cvat-m44-filter-row'>
+                                            <Radio.Group
+                                                size='small'
+                                                value={tabMode}
+                                                onChange={(e) => setTabMode(e.target.value as ReportTabMode)}
+                                            >
+                                                <Radio.Button value='needs_fix'>
+                                                    {`Cần sửa (${fullTaskReport.actionRows.length})`}
+                                                </Radio.Button>
+                                                <Radio.Button value='all_task'>
+                                                    {`Toàn bộ Task (${fullTaskReport.allRows.length})`}
+                                                </Radio.Button>
+                                                <Radio.Button value='current_frame'>
+                                                    {`Frame #${frameNumber} (${currentFrameReport.rows.length})`}
+                                                </Radio.Button>
+                                            </Radio.Group>
+
+                                            <Text type='secondary' style={{ fontSize: 11.5 }}>
+                                                Nhấp vào dòng bất kỳ (kể cả xe thiếu cuboid) để định vị trực tiếp trên LiDAR 3D
+                                            </Text>
+                                        </div>
+
+                                        <div className='cvat-m44-data-table-wrap cvat-scrollbar'>
+                                            <table>
+                                                <thead>
+                                                    <tr>
+                                                        <th>Frame</th>
+                                                        <th>Cuboid</th>
+                                                        <th>Mẫu</th>
+                                                        <th className='is-num' title='Điểm xếp hạng ghép cặp = 0.75×max(0, 1 - m/gate) + 0.25×IoU'>
+                                                            Rank
+                                                        </th>
+                                                        <th className='is-num' title='Consistency Score = 100 × IoU 2D'>
+                                                            Điểm
+                                                        </th>
+                                                        <th className='is-num' title='IoU 2D giữa Bbox chiếu 3D và Bbox mẫu (Ngưỡng ≥ 0.600)'>
+                                                            IoU 2D
+                                                        </th>
+                                                        <th className='is-num' title='IoU mặt bằng 3D có hướng (BEV) / IoU thể tích 3D'>
+                                                            BEV / 3D IoU
+                                                        </th>
+                                                        <th className='is-num' title='Sai số chiếu lại 8 đỉnh: Trung bình / Đỉnh lệch lớn nhất (px)'>
+                                                            8 đỉnh TB/Max
+                                                        </th>
+                                                        <th className='is-num' title='Sai lệch trung bình 4 biên Bbox 2D (px)'>
+                                                            4 cạnh
+                                                        </th>
+                                                        <th className='is-num' title='Độ lệch tâm 2D (px) và tỷ lệ % so với đường chéo Bbox mẫu (Ngưỡng ≤ 20.0%)'>
+                                                            ΔTâm 2D (px / %)
+                                                        </th>
+                                                        <th className='is-num' title='Khoảng cách tâm 3D (m) so với bán kính cổng ghép Gate = max(1.5, 0.65×L)'>
+                                                            Δ3D / Gate (m)
+                                                        </th>
+                                                        <th className='is-num' title='So sánh kích thước L×W×H (m): Cuboid CVAT / Xe mẫu KITTI'>
+                                                            L×W×H (CVAT / Mẫu)
+                                                        </th>
+                                                        <th className='is-num' title='Độ lệch góc hướng đầu xe Yaw (°)'>
+                                                            ΔYaw
+                                                        </th>
+                                                        <th>Trạng thái</th>
+                                                        <th>Chẩn đoán kỹ thuật</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    {displayedRows.length === 0 ? (
+                                                        <tr>
+                                                            <td colSpan={15} style={{ textAlign: 'center', padding: 14 }}>
+                                                                <Text type='secondary'>
+                                                                    {tabMode === 'needs_fix' ?
+                                                                        'Không có đối tượng vi phạm ngưỡng kiểm định trên các frame đã quét' :
+                                                                        'Không có dữ liệu trong bộ lọc hiện tại'}
+                                                                </Text>
+                                                            </td>
+                                                        </tr>
+                                                    ) : (
+                                                        displayedRows.map((item, idx) => {
+                                                            const rowVals = values(item.row);
+                                                            const r = item.row;
+                                                            const severity = getRowSeverity(r);
+                                                            const isCurrentFrame = item.frameNumber === frameNumber;
+                                                            const isSelected = isCurrentFrame && (
+                                                                snap.selectedRowIndex === item.rowIndexInFrame || (
+                                                                    snap.selectedRowIndex === -1 &&
+                                                                    r.o?.clientID !== undefined &&
+                                                                    r.o.clientID === activatedStateID
+                                                                )
+                                                            );
+                                                            const rowDomId = `cvat-m44-row-${item.frameNumber}-${item.rowIndexInFrame}`;
+                                                            const rowKey = `rep-${item.frameNumber}-${r.o?.id ?? 'ref'}-` +
+                                                                `${r.r?.id ?? r.candidate?.id ?? idx}`;
+
+                                                            const bevVolTxt = (item.bevIou3d !== null || item.iou3d !== null) ?
+                                                                `${fmt(item.bevIou3d, 2)} / ${fmt(item.iou3d, 2)}` :
+                                                                '—';
+                                                            const reprojTxt = item.reprojError8PtsPx !== null ?
+                                                                `${fmt(item.reprojError8PtsPx, 1)} / ${fmt(item.reprojMaxCornerPx, 1)}` :
+                                                                '—';
+                                                            const center2dTxt = r.px !== undefined ?
+                                                                `${r.px.toFixed(1)} (${r.norm !== undefined ? `${(r.norm * 100).toFixed(1)}%` : '—'})` :
+                                                                '—';
+                                                            const center3dTxt = r.m !== undefined ?
+                                                                `${r.m.toFixed(2)} / ${r.gate !== undefined ? r.gate.toFixed(2) : '—'}` :
+                                                                '—';
+
+                                                            return (
+                                                                <tr
+                                                                    id={rowDomId}
+                                                                    key={rowKey}
+                                                                    className={isSelected ? 'is-selected' : ''}
+                                                                    onClick={() => focusEnrichedRow(item)}
+                                                                >
+                                                                    <td className='is-mono'>
+                                                                        <AimOutlined style={{ marginRight: 4, color: '#1890ff' }} />
+                                                                        {`#${item.frameNumber}·${item.frameStem || '—'}`}
+                                                                    </td>
+                                                                    <td><strong>{rowVals[0]}</strong></td>
+                                                                    <td className='is-mono'>{rowVals[1]}</td>
+                                                                    <td className='is-num'>{fmt(r.rank, 3)}</td>
+                                                                    <td className='is-num'><strong>{rowVals[2]}</strong></td>
+                                                                    <td className='is-num'>{rowVals[3]}</td>
+                                                                    <td className='is-num'>{bevVolTxt}</td>
+                                                                    <td className='is-num'>{reprojTxt}</td>
+                                                                    <td className='is-num'>{fmt(item.edgeErrorPx, 1)}</td>
+                                                                    <td className='is-num'>{center2dTxt}</td>
+                                                                    <td className='is-num'>{center3dTxt}</td>
+                                                                    <td className='is-num'>{formatDimsComparison(item)}</td>
+                                                                    <td className='is-num'>
+                                                                        {item.yawErrorDeg !== null ? `${item.yawErrorDeg.toFixed(1)}°` : '—'}
+                                                                    </td>
+                                                                    <td>
+                                                                        <Tag
+                                                                            color={getTagColor(severity)}
+                                                                            className='cvat-m44-status-tag'
+                                                                        >
+                                                                            {rowVals[6]}
+                                                                        </Tag>
+                                                                    </td>
+                                                                    <td className='cvat-m44-diag-cell'>
+                                                                        {item.fixReasons.join('; ') || '—'}
+                                                                    </td>
+                                                                </tr>
+                                                            );
+                                                        })
+                                                    )}
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    </>
+                                )}
+                            </>
+                        ) : (
+                            <div className='cvat-m44-empty-state'>
+                                <Empty
+                                    image={Empty.PRESENTED_IMAGE_SIMPLE}
+                                    description='Chưa nạp dữ liệu nhãn mẫu (label_2). Chọn ".zip / .txt" hoặc "Thư mục" để đối chiếu toàn Task.'
+                                />
                             </div>
                         )}
                     </div>
-
-                    {scanningProgress && (
-                        <div className='cvat-m44-qc-muted'>
-                            <Spin size='small' style={{ marginRight: 8 }} />
-                            {`Đang tự động quét toàn bộ ảnh của task: ${scanningProgress.done} / ` +
-                                `${scanningProgress.total} frame...`}
-                        </div>
-                    )}
-
-                    {currentFrameReport.error && (
-                        <div className='cvat-m44-qc-error' role='alert'>
-                            {currentFrameReport.error}
-                        </div>
-                    )}
-
-                    {fullTaskReport.framesEvaluated > 0 ? (
-                        <>
-                            <div className='cvat-m44-qc-kpi-grid'>
-                                <div className='cvat-m44-qc-kpi-card'>
-                                    <span className='cvat-m44-qc-kpi-label'>
-                                        Đầu ra · Consistency Score
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-main'>
-                                        {`${fmtMetric(fullTaskReport.consistencyScoreStats.mean, 1)} / 100`}
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-sub'>
-                                        {`Median: ${fmtMetric(fullTaskReport.consistencyScoreStats.median, 1)} · ` +
-                                            `Min: ${fmtMetric(fullTaskReport.consistencyScoreStats.min, 1)}`}
-                                        <br />
-                                        {`IoU 2D TB: ${fmtMetric(fullTaskReport.iou2dStats.mean, 3)} · ` +
-                                            `BEV 3D TB: ${fmtMetric(fullTaskReport.bevIou3dStats.mean, 3)}`}
-                                    </span>
-                                </div>
-
-                                <div className='cvat-m44-qc-kpi-card'>
-                                    <span className='cvat-m44-qc-kpi-label'>
-                                        Chỉ số đo · Reprojection Error
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-main'>
-                                        {`${fmtMetric(fullTaskReport.reproj8PtsStats.mean, 1)} px`}
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-sub'>
-                                        {'8 đỉnh — Median: ' +
-                                            `${fmtMetric(fullTaskReport.reproj8PtsStats.median, 1)} px · ` +
-                                            `P90: ${fmtMetric(fullTaskReport.reproj8PtsStats.p90, 1)} px`}
-                                        <br />
-                                        {'4 biên TB: ' +
-                                            `${fmtMetric(fullTaskReport.edge4SidesStats.mean, 1)} px · ` +
-                                            `Lệch tâm 2D: ${fmtMetric(fullTaskReport.center2dPxStats.mean, 1)} px`}
-                                    </span>
-                                </div>
-
-                                <div className='cvat-m44-qc-kpi-card'>
-                                    <span className='cvat-m44-qc-kpi-label'>
-                                        Baseline → Pilot · Mismatch Recall
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-main'>
-                                        {me.liveMismatchRecallPct !== null ?
-                                            `${me.liveMismatchRecallPct.toFixed(1)}% (Task)` :
-                                            `${fmtMetric(me.pilotControlledRecallPct, 1)}% (Pilot)`}
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-sub'>
-                                        {`Task TP=${me.tp} · FN=${me.fn} · FP=${me.fp} · ` +
-                                            `F1=${fmtMetric(me.liveF1Pct, 1)}%`}
-                                        <br />
-                                        {`Baseline 10% / IoU<0.5 (${fmtMetric(me.baselineNaiveIou50Pct, 1)}%) → ` +
-                                            `Pilot ${fmtMetric(me.pilotControlledRecallPct, 1)}%`}
-                                    </span>
-                                </div>
-
-                                <div
-                                    className={
-                                        `cvat-m44-qc-kpi-card ${fullTaskReport.needsFixBoxCount > 0 ?
-                                            'cvat-m44-qc-kpi-card-warn' : ''}`
-                                    }
-                                >
-                                    <span className='cvat-m44-qc-kpi-label'>
-                                        Frame & Box Cần Sửa Toàn Task
-                                    </span>
-                                    <span
-                                        className={
-                                            `cvat-m44-qc-kpi-main ${fullTaskReport.needsFixBoxCount > 0 ?
-                                                'is-warn' : ''}`
-                                        }
-                                    >
-                                        {`${fullTaskReport.framesNeedingFix}/${fullTaskReport.framesEvaluated} ` +
-                                            `frame · ${fullTaskReport.needsFixBoxCount} lỗi`}
-                                    </span>
-                                    <span className='cvat-m44-qc-kpi-sub'>
-                                        {`Lệch: ${fullTaskReport.flaggedMisalignedCount} · ` +
-                                            `Thiếu box: ${fullTaskReport.missingRefCarCount} · ` +
-                                            `Thừa/Mơ hồ: ${fullTaskReport.unmatchedCuboidCount +
-                                                fullTaskReport.ambiguousReviewCount}`}
-                                        <br />
-                                        {`Đạt chuẩn: ${fullTaskReport.passCount}/${fullTaskReport.totalRefCars}` +
-                                            (fullTaskReport.flipped180Count > 0 ?
-                                                ` · Ngược 180°: ${fullTaskReport.flipped180Count}` :
-                                                '')}
-                                    </span>
-                                </div>
-                            </div>
-
-                            <div className='cvat-m44-qc-frames-strip'>
-                                {fullTaskReport.frames.map((fr) => {
-                                    let statusCls = '';
-                                    let statusLabel = 'chưa có mẫu';
-                                    if (fr.hasReference) {
-                                        if (fr.needsFixCount > 0) {
-                                            statusCls = 'is-fix';
-                                            statusLabel = `${fr.needsFixCount} cần sửa`;
-                                        } else {
-                                            statusCls = 'is-pass';
-                                            statusLabel = `Đạt ${fr.passCount}/${fr.refCarCount}`;
-                                        }
-                                    }
-                                    const currentCls = fr.frameNumber === frameNumber ? 'is-current' : '';
-                                    return (
-                                        <button
-                                            key={fr.frameNumber}
-                                            type='button'
-                                            className={`cvat-m44-qc-frame-pill ${statusCls} ${currentCls}`.trim()}
-                                            onClick={() => {
-                                                if (fr.frameNumber !== frameNumber) {
-                                                    dispatch(changeFrameAsync(fr.frameNumber) as any);
-                                                }
-                                            }}
-                                            title={`Chuyển tới Frame #${fr.frameNumber} (${fr.frameStem})`}
-                                        >
-                                            {`#${fr.frameNumber} · ${fr.frameStem || '—'} (${statusLabel})`}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-
-                            {showCameraPreview && (
-                                <div className='cvat-m44-qc-camera-box'>
-                                    <canvas ref={previewCanvasRef} />
-                                    <div className='cvat-m44-qc-legend'>
-                                        <div>
-                                            <span className='cvat-m44-qc-legend-cuboid'>━ Cuboid CVAT</span>
-                                            <span className='cvat-m44-qc-legend-ref'>┄ Bbox Car mẫu</span>
-                                        </div>
-                                        <span className='cvat-m44-qc-muted'>
-                                            {`Visualization Frame #${frameNumber} (${frameStem}) · ` +
-                                                `${resolvedFrame.imageWidth} × ${resolvedFrame.imageHeight} px`}
-                                        </span>
-                                    </div>
-                                </div>
-                            )}
-
-                            <div className='cvat-m44-qc-toolbar'>
-                                <div className='cvat-m44-qc-tabs'>
-                                    <button
-                                        type='button'
-                                        className={tabMode === 'needs_fix' ? 'is-active' : ''}
-                                        onClick={() => setTabMode('needs_fix')}
-                                    >
-                                        {`Box cần sửa toàn Task (${fullTaskReport.actionRows.length})`}
-                                    </button>
-                                    <button
-                                        type='button'
-                                        className={tabMode === 'all_task' ? 'is-active' : ''}
-                                        onClick={() => setTabMode('all_task')}
-                                    >
-                                        {`Toàn bộ Task (${fullTaskReport.allRows.length})`}
-                                    </button>
-                                    <button
-                                        type='button'
-                                        className={tabMode === 'current_frame' ? 'is-active' : ''}
-                                        onClick={() => setTabMode('current_frame')}
-                                    >
-                                        {`Frame đang mở #${frameNumber} (${currentFrameReport.rows.length})`}
-                                    </button>
-                                </div>
-
-                                <div className='cvat-m44-qc-toolbar-group'>
-                                    <Button
-                                        size='small'
-                                        icon={<SyncOutlined />}
-                                        onClick={() => setManualScanSeq((v) => v + 1)}
-                                    >
-                                        Quét lại Task
-                                    </Button>
-                                    <Button
-                                        size='small'
-                                        icon={<DownloadOutlined />}
-                                        disabled={!fullTaskReport.allRows.length}
-                                        onClick={handleDownloadFullCsv}
-                                    >
-                                        Tải CSV toàn Task
-                                    </Button>
-                                    <Button
-                                        size='small'
-                                        icon={<FileMarkdownOutlined />}
-                                        onClick={handleDownloadMarkdownReport}
-                                    >
-                                        Tải Báo cáo (.md)
-                                    </Button>
-                                </div>
-                            </div>
-
-                            <div className='cvat-m44-qc-table-wrap'>
-                                <table>
-                                    <thead>
-                                        <tr>
-                                            <th>Frame</th>
-                                            <th>Cuboid</th>
-                                            <th>Xe mẫu</th>
-                                            <th>Consistency</th>
-                                            <th>IoU 2D</th>
-                                            <th>Reproj 8đ (px)</th>
-                                            <th>4 biên (px)</th>
-                                            <th>Tâm 2D / 3D</th>
-                                            <th>BEV 3D</th>
-                                            <th>Kết luận</th>
-                                            <th>Chỉ dẫn sửa</th>
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {displayedRows.length === 0 ? (
-                                            <tr>
-                                                <td colSpan={11} className='cvat-m44-qc-muted'>
-                                                    {tabMode === 'needs_fix' ? (
-                                                        'Tuyệt vời — không còn box nào bị sai hoặc thiếu ' +
-                                                        'trên các frame đã kiểm tra!'
-                                                    ) : (
-                                                        'Không có đối tượng nào trong mục lọc này.'
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        ) : (
-                                            displayedRows.map((item, idx) => {
-                                                const rowVals = values(item.row);
-                                                const isCurrentFrame = item.frameNumber === frameNumber;
-                                                const isSelected = isCurrentFrame && (
-                                                    snap.selectedRowIndex === item.rowIndexInFrame || (
-                                                        snap.selectedRowIndex === -1 &&
-                                                        item.row.o?.clientID !== undefined &&
-                                                        item.row.o.clientID === activatedStateID
-                                                    )
-                                                );
-                                                const rowKey = `${item.frameNumber}-${item.row.o?.id ?? 'ref'}-` +
-                                                    `${item.row.r?.id ?? item.row.candidate?.id ?? idx}`;
-                                                const centerCombo = rowVals[4] !== '—' || rowVals[5] !== '—' ?
-                                                    `${rowVals[4]}px / ${rowVals[5]}m` :
-                                                    '—';
-                                                return (
-                                                    <tr
-                                                        key={rowKey}
-                                                        className={isSelected ? 'cvat-m44-qc-row-selected' : ''}
-                                                        onClick={() => handleJumpToEnrichedRow(item)}
-                                                    >
-                                                        <td>
-                                                            <button
-                                                                type='button'
-                                                                className='cvat-m44-qc-link-btn'
-                                                                onClick={(evt) => {
-                                                                    evt.stopPropagation();
-                                                                    handleJumpToEnrichedRow(item);
-                                                                }}
-                                                            >
-                                                                <AimOutlined style={{ marginRight: 4 }} />
-                                                                {`#${item.frameNumber} (${item.frameStem})`}
-                                                            </button>
-                                                        </td>
-                                                        <td>
-                                                            <strong>{rowVals[0]}</strong>
-                                                        </td>
-                                                        <td>{rowVals[1]}</td>
-                                                        <td>{rowVals[2]}</td>
-                                                        <td>{rowVals[3]}</td>
-                                                        <td>{fmtMetric(item.reprojError8PtsPx, 1)}</td>
-                                                        <td>{fmtMetric(item.edgeErrorPx, 1)}</td>
-                                                        <td>{centerCombo}</td>
-                                                        <td>{fmtMetric(item.bevIou3d, 2)}</td>
-                                                        <td
-                                                            className={
-                                                                item.row.pass ?
-                                                                    'cvat-m44-qc-status-ok' :
-                                                                    'cvat-m44-qc-status-warn'
-                                                            }
-                                                        >
-                                                            {rowVals[6]}
-                                                        </td>
-                                                        <td className='cvat-m44-qc-reason-cell'>
-                                                            {item.fixReasons.join('; ') || 'Khớp đạt chuẩn'}
-                                                        </td>
-                                                    </tr>
-                                                );
-                                            })
-                                        )}
-                                    </tbody>
-                                </table>
-                            </div>
-
-                            <div className='cvat-m44-qc-muted'>{activeDetailText}</div>
-                        </>
-                    ) : (
-                        <div className='cvat-m44-qc-muted'>
-                            Hãy bấm <b>“Tải mẫu label toàn Task (.zip / nhiều .txt)”</b> hoặc{' '}
-                            <b>“Chọn thư mục mẫu”</b>{' '}
-                            để tải toàn bộ nhãn mẫu của các frame lên — hệ thống sẽ tự động quét toàn bộ ảnh của task,
-                            liệt kê mọi frame & box đang sai cần sửa, kèm báo cáo{' '}
-                            <b>Consistency Score, Reprojection Error và Mismatch Recall (Baseline → Pilot)</b>.
-                        </div>
-                    )}
-                </div>
+                </>
             )}
         </div>
     );

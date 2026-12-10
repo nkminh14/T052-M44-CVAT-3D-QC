@@ -71,20 +71,23 @@
             z-index: 2;
 
             button {
-                border: 1px solid rgba(0, 0, 0, 18%);
-                background: rgba(255, 255, 255, 78%);
-                color: #18342c;
+                border: 1px solid rgba(0, 0, 0, 16%);
+                background: rgba(255, 255, 255, 85%);
+                color: $text-color;
                 border-radius: 3px;
-                padding: 1px 5px;
+                padding: 1px 6px;
                 font-size: 11px;
                 line-height: 16px;
                 cursor: pointer;
                 display: inline-flex;
                 align-items: center;
                 gap: 3px;
+                transition: all 150ms ease;
 
                 &:hover {
                     background: #fff;
+                    border-color: $border-color-hover;
+                    color: $slider-color;
                 }
             }
         }
@@ -97,6 +100,71 @@
         transform: translateY(-50%);
         width: 100%;
         height: calc(100% - $grid-unit-size * 4);
+    }
+
+    .cvat-context-image-m44-hud {
+        position: absolute;
+        left: 6px;
+        right: 6px;
+        bottom: 5px;
+        z-index: 2;
+        pointer-events: none;
+        background: rgba(20, 20, 20, 86%);
+        color: #f0f0f0;
+        border: 1px solid rgba(255, 255, 255, 16%);
+        border-left: 3px solid #8c8c8c;
+        border-radius: 3px;
+        padding: 3px 7px;
+        font-family: $monospaced-fonts-stack;
+        font-size: 11px;
+        line-height: 1.35;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        overflow: hidden;
+
+        .cvat-context-image-m44-hud-text {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .cvat-context-image-m44-hud-badge {
+            flex-shrink: 0;
+            font-weight: 700;
+            padding: 0 5px;
+            border-radius: 2px;
+            font-size: 10.5px;
+            background: rgba(255, 255, 255, 14%);
+        }
+
+        &.is-ok {
+            border-left-color: #52c41a;
+
+            .cvat-context-image-m44-hud-badge {
+                background: rgba(82, 196, 26, 28%);
+                color: #95de64;
+            }
+        }
+
+        &.is-err {
+            border-left-color: #ff4d4f;
+
+            .cvat-context-image-m44-hud-badge {
+                background: rgba(255, 77, 79, 28%);
+                color: #ff7875;
+            }
+        }
+
+        &.is-warn {
+            border-left-color: #fa8c16;
+
+            .cvat-context-image-m44-hud-badge {
+                background: rgba(250, 140, 22, 28%);
+                color: #ffc069;
+            }
+        }
     }
 
     &:hover {

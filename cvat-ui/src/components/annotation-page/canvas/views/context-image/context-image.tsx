@@ -166,7 +166,7 @@ function ContextImage(props: Props): JSX.Element {
 
             const overlay = m44Store.getOverlayState();
             const showRefs = Boolean(
-                m44Snap.hasRunCheck &&
+                (m44Snap.hasRunCheck || m44Snap.indexedFrameCount.labels > 0) &&
                 overlay.frameNumber === frameIndex &&
                 overlay.scene?.refs?.length,
             );
@@ -294,6 +294,68 @@ function ContextImage(props: Props): JSX.Element {
     }, [frameStem]);
 
     const contextImageName = Object.keys(contextImageData).sort()[contextImageOffset];
+
+    const liveHudInfo = ((): { cls: string; text: string; badge: string } | null => {
+        if (!is3D || defaultFrameOffset !== 0 || !m44Snap.showProjectionOn2D) return null;
+        const overlay = m44Store.getOverlayState();
+        const hasRefs = Boolean(
+            (m44Snap.hasRunCheck || m44Snap.indexedFrameCount.labels > 0) &&
+            overlay.frameNumber === frameIndex &&
+            overlay.results.length > 0,
+        );
+
+        if (hasRefs) {
+            const selectedByRow = (
+                m44Snap.selectedRowIndex >= 0 &&
+                m44Snap.selectedRowIndex < overlay.results.length
+            ) ? overlay.results[m44Snap.selectedRowIndex] : null;
+            const targetRow = selectedByRow || (
+                activatedStateID !== null ?
+                    overlay.results.find((r) => r.o?.clientID === activatedStateID) || null :
+                    null
+            );
+
+            if (targetRow) {
+                if (targetRow.o && targetRow.r) {
+                    const iouTxt = targetRow.iou !== undefined ? targetRow.iou.toFixed(3) : '—';
+                    const scoreTxt = targetRow.score !== undefined ? targetRow.score.toFixed(1) : '—';
+                    const normTxt = targetRow.norm !== undefined ? `${(targetRow.norm * 100).toFixed(1)}%` : '—';
+                    return {
+                        cls: targetRow.pass ? 'is-ok' : 'is-err',
+                        text: `${targetRow.o.id} ↔ ${targetRow.r.id} · Điểm ${scoreTxt} · IoU ${iouTxt} · ΔTâm ${normTxt}`,
+                        badge: targetRow.status,
+                    };
+                }
+                if (!targetRow.o && targetRow.r) {
+                    return {
+                        cls: 'is-err',
+                        text: `Mẫu ${targetRow.r.id} · Thiếu cuboid 3D (Nhấn N để vẽ tại khung dẫn LiDAR)`,
+                        badge: targetRow.status,
+                    };
+                }
+                if (targetRow.o) {
+                    return {
+                        cls: 'is-warn',
+                        text: `${targetRow.o.id}${targetRow.candidate ? ` ↔ ${targetRow.candidate.id}` : ''} · Cần kiểm tra vị trí 3D`,
+                        badge: targetRow.status,
+                    };
+                }
+            }
+        }
+
+        if (m44Snap.livePointsOverride) {
+            const pts = m44Snap.livePointsOverride.points;
+            if (pts.length >= 9) {
+                return {
+                    cls: 'is-neutral',
+                    text: `#${m44Snap.livePointsOverride.clientID} · L×W×H: ${pts[6].toFixed(2)}×${pts[7].toFixed(2)}×${pts[8].toFixed(2)}m`,
+                    badge: '3D Live',
+                };
+            }
+        }
+        return null;
+    })();
+
     return (
         <div className='cvat-context-image-wrapper'>
             <div className='cvat-context-image-header'>
@@ -348,6 +410,12 @@ function ContextImage(props: Props): JSX.Element {
                 contextImageOffset < Object.keys(contextImageData).length &&
                 <canvas ref={canvasRef} onClick={handleCanvasClick} />
             }
+            { liveHudInfo && contextImageOffset < Object.keys(contextImageData).length && (
+                <div className={`cvat-context-image-m44-hud ${liveHudInfo.cls}`}>
+                    <span className='cvat-context-image-m44-hud-text'>{liveHudInfo.text}</span>
+                    <span className='cvat-context-image-m44-hud-badge'>{liveHudInfo.badge}</span>
+                </div>
+            )}
             { showSelector && (
                 <ContextImageSelector
                     images={contextImageData}
