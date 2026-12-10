@@ -317,26 +317,52 @@ function ContextImage(props: Props): JSX.Element {
 
             if (targetRow) {
                 if (targetRow.o && targetRow.r) {
+                    const a = targetRow.o.box;
+                    const b = targetRow.r.box;
+                    const aProj = Math.max(0, a[2] - a[0]) * Math.max(0, a[3] - a[1]);
+                    const aRef = Math.max(1e-6, b[2] - b[0]) * Math.max(1e-6, b[3] - b[1]);
+                    const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
+                    const iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+                    const ratio = aProj / aRef;
+                    const refCov = (ix * iy) / aRef;
+                    const projFill = aProj > 0 ? (ix * iy) / aProj : 0;
+                    const wRatio = Math.max(0, a[2] - a[0]) / Math.max(1e-6, b[2] - b[0]);
+                    const hRatio = Math.max(0, a[3] - a[1]) / Math.max(1e-6, b[3] - b[1]);
+
+                    let sizeHint = `DT ${(ratio * 100).toFixed(0)}%`;
+                    if (!targetRow.pass) {
+                        if (ratio > 1.22 || ((wRatio > 1.18 || hRatio > 1.18) && refCov >= 0.78)) {
+                            sizeHint = `Quá rộng (${(ratio * 100).toFixed(0)}%)`;
+                        } else if (ratio < 0.80 || ((wRatio < 0.84 || hRatio < 0.84) && projFill >= 0.78)) {
+                            sizeHint = `Quá xiết (${(ratio * 100).toFixed(0)}%)`;
+                        }
+                    }
+
                     const iouTxt = targetRow.iou !== undefined ? targetRow.iou.toFixed(3) : '—';
                     const scoreTxt = targetRow.score !== undefined ? targetRow.score.toFixed(1) : '—';
                     const normTxt = targetRow.norm !== undefined ? `${(targetRow.norm * 100).toFixed(1)}%` : '—';
                     return {
                         cls: targetRow.pass ? 'is-ok' : 'is-err',
-                        text: `${targetRow.o.id} ↔ ${targetRow.r.id} · Điểm ${scoreTxt} · IoU ${iouTxt} · ΔTâm ${normTxt}`,
+                        text: `${targetRow.o.id} ↔ ${targetRow.r.id} · Điểm ${scoreTxt} · IoU ${iouTxt} · ${sizeHint} · ΔTâm ${normTxt}`,
                         badge: targetRow.status,
                     };
                 }
                 if (!targetRow.o && targetRow.r) {
                     return {
                         cls: 'is-err',
-                        text: `Mẫu ${targetRow.r.id} · Thiếu cuboid 3D (Nhấn N để vẽ tại khung dẫn LiDAR)`,
+                        text: `Có label mẫu ${targetRow.r.id} · Chưa có label tay (Nhấn N vẽ tại khung dẫn LiDAR)`,
                         badge: targetRow.status,
                     };
                 }
                 if (targetRow.o) {
+                    const extraHint = targetRow.status === 'Chưa xác định xe' ?
+                        'Có label tay · Chưa có label mẫu khớp' :
+                        targetRow.status === 'Ngoài ảnh' ?
+                            'Cuboid ngoài vùng nhìn Camera 2D' :
+                            'Tranh chấp cặp ghép 2D–3D';
                     return {
                         cls: 'is-warn',
-                        text: `${targetRow.o.id}${targetRow.candidate ? ` ↔ ${targetRow.candidate.id}` : ''} · Cần kiểm tra vị trí 3D`,
+                        text: `${targetRow.o.id}${targetRow.candidate ? ` ↔ ${targetRow.candidate.id}` : ''} · ${extraHint}`,
                         badge: targetRow.status,
                     };
                 }

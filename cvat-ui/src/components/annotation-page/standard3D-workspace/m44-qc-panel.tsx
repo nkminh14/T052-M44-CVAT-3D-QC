@@ -61,8 +61,10 @@ import {
     formatFullTaskMarkdownReport,
     getDefaultCarLabelIds,
     invertCameraToVelodyne,
+    M44_ERROR_CATEGORY_LABELS,
     M44DistributionStats,
     M44EnrichedRow,
+    M44ErrorCategory,
     M44FrameReport,
     M44FullTaskReport,
     parseCalibMatrices,
@@ -79,6 +81,17 @@ import { shallowEqual } from 'utils/redux';
 import './m44-qc-panel.scss';
 
 const FALLBACK_CALIB = parseCalibMatrices(DEFAULT_KITTI_CALIB_TEXT);
+
+const ERROR_CATEGORY_ORDER: M44ErrorCategory[] = [
+    'missing_3d',
+    'extra_3d',
+    'oversized_2d',
+    'undersized_2d',
+    'shifted_2d',
+    'ambiguous',
+    'outside_fov',
+    'flipped_180',
+];
 
 type ConsoleViewMode = 'fix' | 'report';
 type ReportTabMode = 'needs_fix' | 'all_task' | 'current_frame';
@@ -176,6 +189,7 @@ export default function M44QCPanel(): JSX.Element | null {
     const [summaryOpen, setSummaryOpen] = useState<boolean>(true);
     const [showCameraPreview, setShowCameraPreview] = useState<boolean>(false);
     const [tabMode, setTabMode] = useState<ReportTabMode>('needs_fix');
+    const [categoryFilter, setCategoryFilter] = useState<M44ErrorCategory | null>(null);
     const [scanningProgress, setScanningProgress] = useState<{ done: number; total: number } | null>(null);
     const [otherFrameReports, setOtherFrameReports] = useState<Record<number, M44FrameReport>>({});
     const [manualScanSeq, setManualScanSeq] = useState<number>(0);
@@ -943,10 +957,43 @@ export default function M44QCPanel(): JSX.Element | null {
     ].filter(Boolean).join(' ');
 
     const displayedRows: M44EnrichedRow[] = (() => {
-        if (tabMode === 'needs_fix') return fullTaskReport.actionRows;
-        if (tabMode === 'all_task') return fullTaskReport.allRows;
-        return currentFrameReport.rows;
+        let baseList: M44EnrichedRow[];
+        if (tabMode === 'needs_fix') baseList = fullTaskReport.actionRows;
+        else if (tabMode === 'all_task') baseList = fullTaskReport.allRows;
+        else baseList = currentFrameReport.rows;
+
+        if (!categoryFilter) return baseList;
+        return baseList.filter((it) => it.errorCategories.includes(categoryFilter));
     })();
+
+    const catCounts = fullTaskReport.errorCategoryCounts;
+    const categoryBarNode = (
+        <div className='cvat-m44-cat-bar'>
+            <button
+                type='button'
+                className={`cvat-m44-cat-chip ${categoryFilter === null ? 'is-active' : ''}`}
+                onClick={() => setCategoryFilter(null)}
+            >
+                <span>Tất cả loại</span>
+            </button>
+            {ERROR_CATEGORY_ORDER.map((cat) => {
+                const cnt = catCounts[cat] ?? 0;
+                const active = categoryFilter === cat;
+                const stateCls = active ? 'is-active' : (cnt > 0 ? 'has-items' : 'is-zero');
+                return (
+                    <button
+                        key={cat}
+                        type='button'
+                        className={`cvat-m44-cat-chip ${stateCls}`}
+                        onClick={() => setCategoryFilter((prev) => (prev === cat ? null : cat))}
+                    >
+                        <span>{M44_ERROR_CATEGORY_LABELS[cat]}</span>
+                        <span className='cnt'>{cnt}</span>
+                    </button>
+                );
+            })}
+        </div>
+    );
 
     const me = fullTaskReport.mismatchEval;
     const pilotDelta = (me.pilotControlledRecallPct !== null && me.baselineNaiveIou50Pct !== null) ?
@@ -1335,6 +1382,8 @@ export default function M44QCPanel(): JSX.Element | null {
                                             </Radio.Group>
                                         </div>
 
+                                        {categoryBarNode}
+
                                         <div className='cvat-m44-data-table-wrap cvat-scrollbar'>
                                             <table>
                                                 <thead>
@@ -1404,6 +1453,11 @@ export default function M44QCPanel(): JSX.Element | null {
                                                                         </Tag>
                                                                     </td>
                                                                     <td className='cvat-m44-diag-cell'>
+                                                                        {item.primaryErrorLabel && (
+                                                                            <span className='cvat-m44-err-type-tag'>
+                                                                                {item.primaryErrorLabel}
+                                                                            </span>
+                                                                        )}
                                                                         {item.fixReasons.join('; ') || 'Khớp ngưỡng chuẩn'}
                                                                     </td>
                                                                 </tr>
@@ -1705,7 +1759,10 @@ export default function M44QCPanel(): JSX.Element | null {
                                                             So sánh Hình chiếu 2D (CVAT vs Mẫu label_2)
                                                         </span>
                                                         <span className='cvat-m44-pair-col-line'>
-                                                            {`Bbox: ${cBox} vs ${rBox}`}
+                                                            {`Bbox: ${cBox} vs ${rBox}` +
+                                                                (activeEnrichedRow.areaRatio2d !== null ?
+                                                                    ` (DT ${(activeEnrichedRow.areaRatio2d * 100).toFixed(0)}% mẫu)` :
+                                                                    '')}
                                                         </span>
                                                         <span className='cvat-m44-pair-col-line'>
                                                             {`IoU=${fmt(r.iou, 3)} · 8đ TB/Max=${fmt(activeEnrichedRow.reprojError8PtsPx, 1)}/` +
@@ -1755,6 +1812,8 @@ export default function M44QCPanel(): JSX.Element | null {
                                             </Text>
                                         </div>
 
+                                        {categoryBarNode}
+
                                         <div className='cvat-m44-data-table-wrap cvat-scrollbar'>
                                             <table>
                                                 <thead>
@@ -1789,17 +1848,20 @@ export default function M44QCPanel(): JSX.Element | null {
                                                         <th className='is-num' title='So sánh kích thước L×W×H (m): Cuboid CVAT / Xe mẫu KITTI'>
                                                             L×W×H (CVAT / Mẫu)
                                                         </th>
+                                                        <th className='is-num' title='Tỷ lệ diện tích Bbox chiếu 3D / Bbox 2D mẫu (>122%: Quá rộng, <80%: Quá xiết)'>
+                                                            DT 2D (%)
+                                                        </th>
                                                         <th className='is-num' title='Độ lệch góc hướng đầu xe Yaw (°)'>
                                                             ΔYaw
                                                         </th>
                                                         <th>Trạng thái</th>
-                                                        <th>Chẩn đoán kỹ thuật</th>
+                                                        <th>Phân loại & Chẩn đoán kỹ thuật</th>
                                                     </tr>
                                                 </thead>
                                                 <tbody>
                                                     {displayedRows.length === 0 ? (
                                                         <tr>
-                                                            <td colSpan={15} style={{ textAlign: 'center', padding: 14 }}>
+                                                            <td colSpan={16} style={{ textAlign: 'center', padding: 14 }}>
                                                                 <Text type='secondary'>
                                                                     {tabMode === 'needs_fix' ?
                                                                         'Không có đối tượng vi phạm ngưỡng kiểm định trên các frame đã quét' :
@@ -1860,6 +1922,11 @@ export default function M44QCPanel(): JSX.Element | null {
                                                                     <td className='is-num'>{center3dTxt}</td>
                                                                     <td className='is-num'>{formatDimsComparison(item)}</td>
                                                                     <td className='is-num'>
+                                                                        {item.areaRatio2d !== null ?
+                                                                            `${(item.areaRatio2d * 100).toFixed(0)}%` :
+                                                                            '—'}
+                                                                    </td>
+                                                                    <td className='is-num'>
                                                                         {item.yawErrorDeg !== null ? `${item.yawErrorDeg.toFixed(1)}°` : '—'}
                                                                     </td>
                                                                     <td>
@@ -1871,6 +1938,11 @@ export default function M44QCPanel(): JSX.Element | null {
                                                                         </Tag>
                                                                     </td>
                                                                     <td className='cvat-m44-diag-cell'>
+                                                                        {item.primaryErrorLabel && (
+                                                                            <span className='cvat-m44-err-type-tag'>
+                                                                                {item.primaryErrorLabel}
+                                                                            </span>
+                                                                        )}
                                                                         {item.fixReasons.join('; ') || '—'}
                                                                     </td>
                                                                 </tr>

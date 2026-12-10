@@ -520,6 +520,27 @@ export interface M44DistributionStats {
     max: number | null;
 }
 
+export type M44ErrorCategory =
+    | 'missing_3d'
+    | 'extra_3d'
+    | 'outside_fov'
+    | 'oversized_2d'
+    | 'undersized_2d'
+    | 'shifted_2d'
+    | 'ambiguous'
+    | 'flipped_180';
+
+export const M44_ERROR_CATEGORY_LABELS: Record<M44ErrorCategory, string> = {
+    missing_3d: 'Có label mẫu · Chưa có label tay',
+    extra_3d: 'Có label tay · Chưa có label mẫu',
+    outside_fov: 'Ngoài FOV 2D',
+    oversized_2d: 'Cuboid quá rộng',
+    undersized_2d: 'Cuboid quá xiết',
+    shifted_2d: 'Lệch tâm / vị trí',
+    ambiguous: 'Tranh chấp cặp',
+    flipped_180: 'Ngược hướng 180°',
+};
+
 export interface M44EnrichedRow {
     frameNumber: number;
     frameStem: string;
@@ -528,11 +549,18 @@ export interface M44EnrichedRow {
     row: M44AssessRow;
     needsFix: boolean;
     hasWarningNote: boolean;
+    errorCategories: M44ErrorCategory[];
+    primaryErrorLabel: string | null;
     fixReasons: string[];
     consistencyScore: number | null;
     edgeErrorPx: number | null;
     reprojError8PtsPx: number | null;
     reprojMaxCornerPx: number | null;
+    areaRatio2d: number | null;
+    widthRatio2d: number | null;
+    heightRatio2d: number | null;
+    refCoverage2d: number | null;
+    projFill2d: number | null;
     bevIou3d: number | null;
     iou3d: number | null;
     yawErrorDeg: number | null;
@@ -577,6 +605,7 @@ export interface M44FullTaskReport {
     unmatchedCuboidCount: number;
     missingRefCarCount: number;
     flipped180Count: number;
+    errorCategoryCounts: Record<M44ErrorCategory, number>;
     consistencyScoreStats: M44DistributionStats;
     iou2dStats: M44DistributionStats;
     reproj8PtsStats: M44DistributionStats;
@@ -1021,35 +1050,124 @@ export function evaluateSingleFrameReport(params: {
         const targetRef = row.r || row.candidate || null;
         const diag = row.o && targetRef ? computePairDiagnostics(scene, row.o, targetRef) : null;
         const fixReasons: string[] = [];
+        const errorCategories: M44ErrorCategory[] = [];
+
+        let areaRatio2d: number | null = null;
+        let widthRatio2d: number | null = null;
+        let heightRatio2d: number | null = null;
+        let refCoverage2d: number | null = null;
+        let projFill2d: number | null = null;
+
+        if (row.o && targetRef) {
+            const a = row.o.box;
+            const b = targetRef.box;
+            const wProj = Math.max(0, a[2] - a[0]);
+            const hProj = Math.max(0, a[3] - a[1]);
+            const wRef = Math.max(1e-6, b[2] - b[0]);
+            const hRef = Math.max(1e-6, b[3] - b[1]);
+            const aProj = wProj * hProj;
+            const aRef = wRef * hRef;
+            const ix = Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0]));
+            const iy = Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+            const aInter = ix * iy;
+
+            areaRatio2d = aProj / aRef;
+            widthRatio2d = wProj / wRef;
+            heightRatio2d = hProj / hRef;
+            refCoverage2d = aInter / aRef;
+            projFill2d = aProj > 0 ? aInter / aProj : 0;
+        }
 
         if (row.status === 'Cảnh báo lệch') {
+            const isOversized = (
+                areaRatio2d !== null &&
+                widthRatio2d !== null &&
+                heightRatio2d !== null &&
+                refCoverage2d !== null &&
+                (
+                    areaRatio2d > 1.22 ||
+                    (widthRatio2d > 1.18 && refCoverage2d >= 0.78) ||
+                    (heightRatio2d > 1.18 && refCoverage2d >= 0.78)
+                )
+            );
+            const isUndersized = (
+                !isOversized &&
+                areaRatio2d !== null &&
+                widthRatio2d !== null &&
+                heightRatio2d !== null &&
+                projFill2d !== null &&
+                (
+                    areaRatio2d < 0.80 ||
+                    (widthRatio2d < 0.84 && projFill2d >= 0.78) ||
+                    (heightRatio2d < 0.84 && projFill2d >= 0.78)
+                )
+            );
+
+            if (isOversized && areaRatio2d !== null && widthRatio2d !== null && heightRatio2d !== null) {
+                errorCategories.push('oversized_2d');
+                fixReasons.push(
+                    `Cuboid quá rộng so với Bbox 2D (DT ${(areaRatio2d * 100).toFixed(0)}%, ` +
+                    `Ngang ${(widthRatio2d * 100).toFixed(0)}%, Cao ${(heightRatio2d * 100).toFixed(0)}% mẫu)`,
+                );
+            } else if (isUndersized && areaRatio2d !== null && widthRatio2d !== null && heightRatio2d !== null) {
+                errorCategories.push('undersized_2d');
+                fixReasons.push(
+                    `Cuboid quá xiết/hẹp so với Bbox 2D (DT ${(areaRatio2d * 100).toFixed(0)}%, ` +
+                    `Ngang ${(widthRatio2d * 100).toFixed(0)}%, Cao ${(heightRatio2d * 100).toFixed(0)}% mẫu)`,
+                );
+            }
+
+            if ((row.norm !== undefined && row.norm > 0.2) || (!isOversized && !isUndersized)) {
+                errorCategories.push('shifted_2d');
+                if (row.o && targetRef) {
+                    const dx = (row.o.box[0] + row.o.box[2]) / 2 - (targetRef.box[0] + targetRef.box[2]) / 2;
+                    const dy = (row.o.box[1] + row.o.box[3]) / 2 - (targetRef.box[1] + targetRef.box[3]) / 2;
+                    const dirHint = Math.abs(dx) >= Math.abs(dy) ?
+                        (dx >= 0 ? 'lệch phải' : 'lệch trái') :
+                        (dy >= 0 ? 'lệch xuống' : 'lệch lên');
+                    const normTxt = row.norm !== undefined ? `${(row.norm * 100).toFixed(1)}%` : '—';
+                    fixReasons.push(`Lệch vị trí (${dirHint} ${row.px?.toFixed(0) ?? '—'}px · ${normTxt} chéo)`);
+                } else if (row.norm !== undefined && row.norm > 0.2) {
+                    fixReasons.push(`Lệch tâm 2D (${(row.norm * 100).toFixed(1)}% > 20% đường chéo)`);
+                }
+            }
+
             if (row.iou !== undefined && row.iou < 0.6) {
                 fixReasons.push(`IoU 2D thấp (${row.iou.toFixed(3)} < 0.600)`);
-            }
-            if (row.norm !== undefined && row.norm > 0.2) {
-                fixReasons.push(`Lệch tâm 2D (${(row.norm * 100).toFixed(1)}% > 20% đường chéo)`);
             }
             if (diag?.dimDiffM) {
                 const [dl, dw, dh] = diag.dimDiffM;
                 if (Math.max(Math.abs(dl), Math.abs(dw), Math.abs(dh)) > 0.45) {
-                    fixReasons.push(`Sai kích thước (ΔL=${dl.toFixed(2)}m, ΔW=${dw.toFixed(2)}m)`);
+                    fixReasons.push(
+                        `Chênh kích thước 3D (ΔL=${dl >= 0 ? '+' : ''}${dl.toFixed(2)}m, ` +
+                        `ΔW=${dw >= 0 ? '+' : ''}${dw.toFixed(2)}m)`,
+                    );
                 }
             }
         } else if (row.status === 'Mơ hồ · cần duyệt') {
+            errorCategories.push('ambiguous');
             fixReasons.push(
-                `Ghép cặp mơ hồ với ${row.candidate?.id ?? 'xe kế bên'} (cần chỉnh vị trí 3D tách rõ)`,
+                `Tranh chấp cặp ghép với ${row.candidate?.id ?? 'xe kế bên'} (cần tách rõ vị trí 3D)`,
             );
         } else if (row.status === 'Chưa xác định xe') {
-            fixReasons.push('Cuboid nằm ngoài bán kính ghép 3D (hộp thừa hoặc đặt sai vị trí)');
+            errorCategories.push('extra_3d');
+            fixReasons.push('Có label tay (cuboid) nhưng chưa có label mẫu khớp trong bán kính Gate (label dư hoặc đặt sai chỗ)');
         } else if (row.status === 'Ngoài ảnh') {
-            fixReasons.push('Hình chiếu nằm ngoài khung ảnh camera 2D');
+            errorCategories.push('outside_fov');
+            fixReasons.push('Cuboid 3D nằm ngoài vùng nhìn (FOV) của Camera 2D');
         } else if (row.status === 'Chưa có cặp xác nhận') {
-            fixReasons.push(`Thiếu cuboid 3D cho xe mẫu ${row.r?.id ?? ''} trên frame này`);
+            errorCategories.push('missing_3d');
+            fixReasons.push(`Có label mẫu ${row.r?.id ?? ''} nhưng chưa có label tay (cuboid) trên LiDAR`);
         }
 
         if (diag?.isFlipped180) {
-            fixReasons.push(`Lưu ý hướng: đầu xe lệch ${diag.yawErrorDeg?.toFixed(0)}° (~ngược 180°)`);
+            errorCategories.push('flipped_180');
+            fixReasons.push(`Ngược hướng đầu–đuôi xe (~180°, ΔYaw=${diag.yawErrorDeg?.toFixed(0)}°)`);
         }
+
+        const primaryErrorLabel = errorCategories.length > 0 ?
+            errorCategories.map((c) => M44_ERROR_CATEGORY_LABELS[c]).join(' + ') :
+            null;
 
         const needsFix = !row.pass;
         const isTrue3DMismatch = !row.o || !row.r || (diag?.iou3d !== null && diag?.iou3d !== undefined ?
@@ -1064,11 +1182,18 @@ export function evaluateSingleFrameReport(params: {
             row,
             needsFix,
             hasWarningNote: Boolean(diag?.isFlipped180),
+            errorCategories,
+            primaryErrorLabel,
             fixReasons,
             consistencyScore: row.score ?? null,
             edgeErrorPx: diag?.edgeErrorPx ?? null,
             reprojError8PtsPx: diag?.reprojError8PtsPx ?? null,
             reprojMaxCornerPx: diag?.reprojMaxCornerPx ?? null,
+            areaRatio2d,
+            widthRatio2d,
+            heightRatio2d,
+            refCoverage2d,
+            projFill2d,
             bevIou3d: diag?.bevIou3d ?? null,
             iou3d: diag?.iou3d ?? null,
             yawErrorDeg: diag?.yawErrorDeg ?? null,
@@ -1154,6 +1279,21 @@ export function buildFullTaskReport(frames: M44FrameReport[]): M44FullTaskReport
         null;
 
     const bench = runControlledPerturbationBenchmark(evalFrames);
+    const errorCategoryCounts: Record<M44ErrorCategory, number> = {
+        missing_3d: 0,
+        extra_3d: 0,
+        outside_fov: 0,
+        oversized_2d: 0,
+        undersized_2d: 0,
+        shifted_2d: 0,
+        ambiguous: 0,
+        flipped_180: 0,
+    };
+    for (const item of allRows) {
+        for (const cat of item.errorCategories) {
+            errorCategoryCounts[cat]++;
+        }
+    }
 
     return {
         generatedAt: new Date().toISOString(),
@@ -1173,6 +1313,7 @@ export function buildFullTaskReport(frames: M44FrameReport[]): M44FullTaskReport
         ).length,
         missingRefCarCount: allRows.filter((r) => r.row.status === 'Chưa có cặp xác nhận').length,
         flipped180Count: allRows.filter((r) => r.isFlipped180).length,
+        errorCategoryCounts,
         consistencyScoreStats: computeDistributionStats(
             pairedRows.map((r) => r.consistencyScore as number),
         ),
@@ -1230,6 +1371,8 @@ export function formatFullTaskCsv(report: M44FullTaskReport): string {
         'bev_iou_3d',
         'iou_3d',
         'yaw_err_deg',
+        'area_ratio_2d_pct',
+        'error_type',
         'status',
         'needs_fix',
         'fix_reasons',
@@ -1251,6 +1394,8 @@ export function formatFullTaskCsv(report: M44FullTaskReport): string {
             item.bevIou3d !== null ? item.bevIou3d.toFixed(3) : '—',
             item.iou3d !== null ? item.iou3d.toFixed(3) : '—',
             item.yawErrorDeg !== null ? item.yawErrorDeg.toFixed(1) : '—',
+            item.areaRatio2d !== null ? (item.areaRatio2d * 100).toFixed(1) : '—',
+            item.primaryErrorLabel || 'Đạt chuẩn',
             base[6],
             item.needsFix ? 'CẦN SỬA' : 'OK',
             item.fixReasons.join('; ') || '—',
@@ -1272,6 +1417,15 @@ export function formatFullTaskMarkdownReport(taskTitle: string, report: M44FullT
             ` (${report.framesNeedingFix} frame có lỗi cần sửa)`,
         `- **Tổng đối tượng:** ${report.totalCuboids} cuboid CVAT · ${report.totalRefCars} xe Car mẫu` +
             ` · ${report.pairedCount} cặp xác nhận · ${report.passCount} cặp Đạt`,
+        '- **Phân loại lỗi chi tiết:** ' +
+            `Có mẫu·Chưa có label tay = **${report.errorCategoryCounts.missing_3d}** · ` +
+            `Có label tay·Chưa có mẫu = **${report.errorCategoryCounts.extra_3d}** · ` +
+            `Quá rộng = **${report.errorCategoryCounts.oversized_2d}** · ` +
+            `Quá xiết = **${report.errorCategoryCounts.undersized_2d}** · ` +
+            `Lệch tâm/vị trí = **${report.errorCategoryCounts.shifted_2d}** · ` +
+            `Tranh chấp = **${report.errorCategoryCounts.ambiguous}** · ` +
+            `Ngoài FOV = **${report.errorCategoryCounts.outside_fov}** · ` +
+            `Ngược 180° = **${report.errorCategoryCounts.flipped_180}**`,
         '- **Consistency Score (100 × IoU):** ' +
             `Mean = **${fmt(report.consistencyScoreStats.mean, 1)}/100** · ` +
             `Median = **${fmt(report.consistencyScoreStats.median, 1)}/100** · ` +
@@ -1311,14 +1465,15 @@ export function formatFullTaskMarkdownReport(taskTitle: string, report: M44FullT
     } else {
         lines.push(
             '| Frame CVAT | Mã KITTI | Cuboid | Xe mẫu | Điểm /100 | ' +
-            'Reproj 8 đỉnh (px) | Trạng thái | Lý do / Gợi ý sửa |',
+            'Reproj 8 đỉnh (px) | Loại lỗi | Trạng thái | Lý do / Gợi ý sửa |',
         );
-        lines.push('|---|---|---|---|---|---|---|---|');
+        lines.push('|---|---|---|---|---|---|---|---|---|');
         for (const item of report.actionRows) {
             const base = values(item.row);
             lines.push(
                 `| #${item.frameNumber} | ${item.frameStem} | ${base[0]} | ${base[1]} | ${base[2]} | ` +
-                `${fmt(item.reprojError8PtsPx, 1)} | ${base[6]} | ${item.fixReasons.join('; ') || '—'} |`,
+                `${fmt(item.reprojError8PtsPx, 1)} | ${item.primaryErrorLabel || '—'} | ${base[6]} | ` +
+                `${item.fixReasons.join('; ') || '—'} |`,
             );
         }
     }
