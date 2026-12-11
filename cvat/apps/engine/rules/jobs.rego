@@ -144,6 +144,7 @@ base_filter := {} if { # Django Q object to filter list of entries
         {"segment__task__assignee_id": user.id},
         {"segment__task__project__owner_id": user.id},
         {"segment__task__project__assignee_id": user.id},
+        ["&", {"type": "ground_truth"}, {"segment__task__segment__job__assignee_id": user.id}],
     ]
 } else := {} if {
     utils.is_organization
@@ -158,6 +159,7 @@ base_filter := {} if { # Django Q object to filter list of entries
         {"segment__task__assignee_id": user.id},
         {"segment__task__project__owner_id": user.id},
         {"segment__task__project__assignee_id": user.id},
+        ["&", {"type": "ground_truth"}, {"segment__task__segment__job__assignee_id": user.id}],
     ]
 }
 
@@ -305,6 +307,26 @@ allow if {
     input.auth.organization.id == input.resource.organization.id
     organizations.has_perm(organizations.MAINTAINER)
     utils.has_perm(utils.USER)
+}
+
+allow if {
+    input.scope in {
+        utils.VIEW, utils.VIEW_ANNOTATIONS, utils.VIEW_DATA, utils.VIEW_METADATA,
+        utils.VIEW_VALIDATION_LAYOUT
+    }
+    input.resource.type == "ground_truth"
+    input.resource.is_task_job_assignee == true
+    utils.is_sandbox
+}
+
+allow if {
+    input.scope in {
+        utils.VIEW, utils.VIEW_ANNOTATIONS, utils.VIEW_DATA, utils.VIEW_METADATA,
+        utils.VIEW_VALIDATION_LAYOUT
+    }
+    input.resource.type == "ground_truth"
+    input.resource.is_task_job_assignee == true
+    input.auth.organization.id == input.resource.organization.id
 }
 
 allow if {

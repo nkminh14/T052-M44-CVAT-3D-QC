@@ -149,6 +149,7 @@ const defaultState: AnnotationState = {
         collapsed: {},
         collapsedAll: true,
         states: [],
+        groundTruthStates: [],
         filters: [],
         renderData: {
             visibleSkeletonElements: {},
@@ -389,6 +390,7 @@ export default (state = defaultState, action: AnyAction): AnnotationState => {
                 filename,
                 relatedFiles,
                 states,
+                groundTruthStates,
                 history,
                 delay,
                 changeTime,
@@ -421,6 +423,7 @@ export default (state = defaultState, action: AnyAction): AnnotationState => {
                     activatedStateID: updateActivatedStateID(states, activatedStateID),
                     highlightedConflict: null,
                     states,
+                    groundTruthStates: groundTruthStates ?? state.annotations.groundTruthStates,
                     initialized: true,
                     renderData: getAnnotationsRenderData(states, state.annotations.filters),
                     history,
@@ -989,7 +992,7 @@ export default (state = defaultState, action: AnyAction): AnnotationState => {
         }
         case AnnotationActionTypes.FETCH_ANNOTATIONS_SUCCESS: {
             const { activatedStateID } = state.annotations;
-            const { states, history } = action.payload;
+            const { states, groundTruthStates, history } = action.payload;
             const [minZ, maxZ] = computeZRange(states);
             const currentZLayer = state.annotations.initialized ? state.annotations.zLayer.cur : maxZ;
 
@@ -999,6 +1002,7 @@ export default (state = defaultState, action: AnyAction): AnnotationState => {
                     ...state.annotations,
                     activatedStateID: updateActivatedStateID(states, activatedStateID),
                     states,
+                    groundTruthStates: groundTruthStates ?? state.annotations.groundTruthStates,
                     renderData: getAnnotationsRenderData(states, state.annotations.filters),
                     history,
                     initialized: true,
@@ -1007,6 +1011,20 @@ export default (state = defaultState, action: AnyAction): AnnotationState => {
                         min: minZ,
                         max: maxZ,
                         cur: currentZLayer,
+                    },
+                },
+            };
+        }
+        case AnnotationActionTypes.SET_GROUND_TRUTH_INSTANCE: {
+            const { groundTruthInstance, groundTruthJobFramesMeta } = action.payload;
+            return {
+                ...state,
+                job: {
+                    ...state.job,
+                    groundTruthInfo: {
+                        ...state.job.groundTruthInfo,
+                        groundTruthInstance,
+                        groundTruthJobFramesMeta,
                     },
                 },
             };

@@ -19,6 +19,7 @@ interface MenuItemsData {
     onMergeConsensusJobs: (() => void) | null;
     onOpenBugTracker: (() => void) | null;
     onUploadAnnotations: () => void;
+    onImportReferenceLabels: () => void;
     onExportDataset: () => void;
     onBackupTask: () => void;
     onRunAutoAnnotation: (() => void) | null;
@@ -42,6 +43,7 @@ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuP
         isMergingConsensusEnabled,
         onMergeConsensusJobs,
         onUploadAnnotations,
+        onImportReferenceLabels,
         onExportDataset,
         onOpenBugTracker,
         onBackupTask,
@@ -61,6 +63,13 @@ export default function TaskActionsItems(menuItemsData: MenuItemsData, taskMenuP
         label: withCount('Upload annotations', 'load_task_anno'),
         disabled: isDisabled('load_task_anno'),
     }, 0]);
+
+    menuItems.push([{
+        key: 'import_reference_labels',
+        onClick: onImportReferenceLabels,
+        label: withCount('Import label mẫu', 'import_reference_labels'),
+        disabled: isDisabled('import_reference_labels'),
+    }, 5]);
 
     menuItems.push([{
         key: 'export_task_dataset',

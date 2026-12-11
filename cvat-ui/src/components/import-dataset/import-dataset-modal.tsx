@@ -26,7 +26,7 @@ import { importActions, importDatasetAsync } from 'actions/import-actions';
 import Space from 'antd/lib/space';
 import Switch from 'antd/lib/switch';
 import {
-    getCore, Job, Loader, Project, Storage, StorageData, StorageLocation,
+    getCore, Job, JobType, Loader, Project, Storage, StorageData, StorageLocation,
     Task,
 } from 'cvat-core-wrapper';
 import StorageField from 'components/storage/storage-field';
@@ -355,6 +355,10 @@ function ImportDatasetModal(props: StateToProps): JSX.Element {
 
     const isProject = useCallback((): boolean => instance instanceof core.classes.Project, [instance]);
     const isTask = useCallback((): boolean => instance instanceof core.classes.Task, [instance]);
+    const isGroundTruthJob = useCallback(
+        (): boolean => instance instanceof core.classes.Job && instance.type === JobType.GROUND_TRUTH,
+        [instance],
+    );
 
     useEffect(() => {
         if (instance) {
@@ -367,7 +371,11 @@ function ImportDatasetModal(props: StateToProps): JSX.Element {
             } else if (isTask()) {
                 type = 'task';
             }
-            dispatch(reducerActions.setInstanceType(`${type} #${instance.id}`));
+            if (instance instanceof core.classes.Job && instance.type === JobType.GROUND_TRUTH) {
+                dispatch(reducerActions.setInstanceType(`label mẫu (Ground Truth) cho Task #${instance.taskId}`));
+            } else {
+                dispatch(reducerActions.setInstanceType(`${type} #${instance.id}`));
+            }
         }
     }, [instance, resource]);
 
@@ -511,6 +519,31 @@ function ImportDatasetModal(props: StateToProps): JSX.Element {
 
     const confirmUpload = (): void => {
         const isAppend = uploadParams.importMode === 'append';
+        if (isGroundTruthJob()) {
+            const title = isAppend ? 'Bổ sung vào bộ label mẫu của Task?' : 'Thay thế bộ label mẫu hiện tại?';
+            const content = isAppend ?
+                'Nhãn mẫu tải lên sẽ được gộp thêm vào kho Ground Truth trên Server của Task này ' +
+                'để đối chiếu trực tiếp khi gán nhãn (không làm thay đổi nhãn của các Job thường).' :
+                'Bộ label mẫu mới sẽ thay thế dữ liệu Ground Truth hiện tại của Task trên Server ' +
+                'để đối chiếu trực tiếp có chỉ số khi đang gán nhãn (nhãn đang làm ở các Job thường vẫn giữ nguyên).';
+
+            confirm({
+                title,
+                content,
+                className: 'cvat-modal-content-load-job-annotation',
+                onOk: () => {
+                    onUpload();
+                },
+                okButtonProps: {
+                    type: 'primary',
+                    danger: !isAppend,
+                },
+                okText: isAppend ? 'Bổ sung label mẫu' : 'Nạp label mẫu',
+                cancelText: 'Hủy',
+            });
+            return;
+        }
+
         const annotationEntity = isTask() ? 'task' : 'job';
         const title = isAppend ? 'Append annotations?' : 'Replace existing annotations?';
         const content = isAppend ?

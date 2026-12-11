@@ -376,7 +376,24 @@ export class DrawHandlerImpl implements DrawHandler {
         this.onDrawDoneDefault.call(this, ...args);
     }
 
+    private emitDrawPreview(shapeType: string | null, points: number[] | null): void {
+        const wrapper = this.canvas?.node?.parentElement;
+        if (!wrapper) return;
+        wrapper.dispatchEvent(
+            new CustomEvent('canvas.drawpreview', {
+                bubbles: false,
+                cancelable: false,
+                detail: shapeType && points && points.length >= 2 ? {
+                    shapeType,
+                    points,
+                    redraw: this.drawData?.redraw ?? null,
+                } : null,
+            }),
+        );
+    }
+
     private release(): void {
+        this.emitDrawPreview(null, null);
         if (!this.initialized) {
             // prevents recursive calls
             return;
@@ -458,6 +475,12 @@ export class DrawHandlerImpl implements DrawHandler {
             })
             .on('drawupdate', (): void => {
                 this.shapeSizeElement.update(this.drawInstance);
+                try {
+                    const pts = this.getFinalRectCoordinates(readPointsFromShape(this.drawInstance), true);
+                    this.emitDrawPreview('rectangle', pts);
+                } catch {
+                    // Ignore transient draw state
+                }
             })
             .addClass('cvat_canvas_shape_drawing')
             .attr({
@@ -505,6 +528,12 @@ export class DrawHandlerImpl implements DrawHandler {
                 this.drawInstance.center(cx, cy);
                 this.drawInstance.radius(rx, ry);
                 this.shapeSizeElement.update(this.drawInstance);
+                try {
+                    const pts = this.getFinalEllipseCoordinates(readPointsFromShape(this.drawInstance), false);
+                    this.emitDrawPreview('ellipse', pts);
+                } catch {
+                    // Ignore transient draw state
+                }
             }
         });
 
@@ -621,6 +650,23 @@ export class DrawHandlerImpl implements DrawHandler {
         this.drawInstance.on('drawupdate', (): void => {
             this.transform(this.geometry);
             snapToPoint((this.drawInstance as any).array().valueOf().length - 1);
+            try {
+                const targetPoints = readPointsFromShape(this.drawInstance);
+                const sType = this.drawData?.shapeType || 'polygon';
+                if (sType === 'rectangle') {
+                    const bbox = (this.drawInstance.node as SVGPolylineElement).getBBox();
+                    const pts = this.getFinalRectCoordinates(
+                        [bbox.x, bbox.y, bbox.x + bbox.width, bbox.y + bbox.height],
+                        true,
+                    );
+                    this.emitDrawPreview('rectangle', pts);
+                } else {
+                    const { points } = this.getFinalPolyshapeCoordinates(targetPoints, true);
+                    this.emitDrawPreview(sType, points);
+                }
+            } catch {
+                // Ignore transient draw state
+            }
         });
         this.drawInstance.on('undopoint', (): number => size++);
 
@@ -782,6 +828,16 @@ export class DrawHandlerImpl implements DrawHandler {
             })
             .on('drawupdate', (): void => {
                 this.shapeSizeElement.update(this.drawInstance);
+                try {
+                    const pts = this.getFinalRectCoordinates(readPointsFromShape(this.drawInstance), true);
+                    const d = { x: (pts[2] - pts[0]) * 0.1, y: (pts[3] - pts[1]) * 0.1 };
+                    this.emitDrawPreview(
+                        'cuboid',
+                        cuboidFrom4Points([pts[0], pts[3], pts[2], pts[3], pts[2], pts[1], pts[2] + d.x, pts[1] - d.y]),
+                    );
+                } catch {
+                    // Ignore transient draw state
+                }
             })
             .addClass('cvat_canvas_shape_drawing')
             .attr({

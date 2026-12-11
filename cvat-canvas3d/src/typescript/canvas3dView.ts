@@ -33,6 +33,13 @@ export interface Canvas3dView {
         animate?: boolean,
     ): void;
     clearTargetHint(): void;
+    setObjectsStatusColors(
+        colorsByClientId: Record<number, string>,
+        previewColor?: string | null,
+    ): void;
+    setReferenceCuboids(
+        refs: Array<{ id: string; points: number[]; color?: string }>,
+    ): void;
 }
 
 export enum CameraAction {
@@ -140,6 +147,9 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
     private hoverNeedsUpdate: boolean;
     private lastDrawPreviewPos: [number, number, number] | null = null;
     private targetHintLine: THREE.LineSegments | null = null;
+    private statusColorsByClientId: Record<number, string> = {};
+    private previewStatusColor: string | null = null;
+    private referenceGuideEntries: Array<{ view: ViewType; obj: THREE.LineSegments }> = [];
 
     public clearTargetHint(): void {
         if (this.targetHintLine) {
@@ -147,6 +157,103 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
             this.targetHintLine.geometry.dispose();
             (this.targetHintLine.material as THREE.Material).dispose();
             this.targetHintLine = null;
+        }
+    }
+
+    public setObjectsStatusColors(
+        colorsByClientId: Record<number, string>,
+        previewColor: string | null = null,
+    ): void {
+        this.statusColorsByClientId = colorsByClientId || {};
+        this.previewStatusColor = previewColor ?? null;
+        this.applyObjectsStatusColors();
+    }
+
+    private applyObjectsStatusColors(): void {
+        const { colorBy, outlinedBorders } = this.model.data.configuration;
+        Object.entries(this.drawnObjects).forEach(([key, entry]) => {
+            const clientID = Number(key);
+            const { cuboid, data } = entry;
+            if (!cuboid?.perspective) return;
+
+            const statusColor = this.statusColorsByClientId[clientID];
+            let baseColor = data.color;
+            if (colorBy === 'group' && data.groupColor) {
+                baseColor = data.groupColor;
+            }
+
+            if (statusColor) {
+                cuboid.setColor(statusColor);
+                cuboid.setOutlineColor(statusColor);
+            } else {
+                cuboid.setColor(baseColor);
+                if (outlinedBorders) {
+                    cuboid.setOutlineColor(outlinedBorders);
+                }
+            }
+
+            for (const view of BOTTOM_VIEWS) {
+                const edges = cuboid[view]?.getObjectByName(constants.CUBOID_EDGE_NAME) as THREE.LineSegments | undefined;
+                if (edges && edges.material) {
+                    (edges.material as THREE.LineBasicMaterial).color.set(statusColor || '#ffffff');
+                }
+            }
+        });
+
+        const drawTemplate = this.views.perspective?.scene?.getObjectByName('drawTemplate') as THREE.Mesh | undefined;
+        if (drawTemplate && drawTemplate.material) {
+            (drawTemplate.material as THREE.MeshBasicMaterial).color.set(
+                this.previewStatusColor || '#00ff00',
+            );
+        }
+    }
+
+    public setReferenceCuboids(
+        refs: Array<{ id: string; points: number[]; color?: string }>,
+    ): void {
+        for (const item of this.referenceGuideEntries) {
+            const root = this.views[item.view]?.scene?.children?.[0] || this.views[item.view]?.scene;
+            root?.remove(item.obj);
+            item.obj.geometry.dispose();
+            (item.obj.material as THREE.Material).dispose();
+        }
+        this.referenceGuideEntries = [];
+
+        if (!Array.isArray(refs) || !refs.length) {
+            return;
+        }
+
+        const allViews: ViewType[] = [ViewType.PERSPECTIVE, ViewType.TOP, ViewType.SIDE, ViewType.FRONT];
+        for (const ref of refs) {
+            const pts = ref.points;
+            if (!Array.isArray(pts) || pts.length < 9) continue;
+            const [x, y, z, rx, ry, rz, l, w, h] = pts;
+            const guideColor = ref.color || '#00e5ff';
+
+            for (const view of allViews) {
+                const root = this.views[view]?.scene?.children?.[0];
+                if (!root) continue;
+
+                const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+                const edgesGeo = new THREE.EdgesGeometry(boxGeo);
+                boxGeo.dispose();
+                const mat = new THREE.LineDashedMaterial({
+                    color: guideColor,
+                    dashSize: 0.22,
+                    gapSize: 0.13,
+                    transparent: true,
+                    opacity: 0.9,
+                });
+                const guide = new THREE.LineSegments(edgesGeo, mat);
+                guide.position.set(x, y, z);
+                guide.scale.set(l, w, h);
+                guide.rotation.set(rx, ry, rz);
+                guide.computeLineDistances();
+                guide.renderOrder = 2;
+                guide.raycast = () => {};
+                root.add(guide);
+                this.referenceGuideEntries.push({ view, obj: guide });
+            }
         }
     }
 
@@ -1391,6 +1498,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
         this.updateObjects(updated);
         this.deleteObjects(deleted);
         this.activateObject();
+        this.applyObjectsStatusColors();
     }
 
     private addSceneChildren(shapeObject: CuboidModel): void {
@@ -1593,6 +1701,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
         } else if (reason === UpdateReasons.SHAPE_ACTIVATED) {
             this.deactivateObject();
             this.activateObject();
+            this.applyObjectsStatusColors();
             this.updateSideViewsZoom();
         } else if (reason === UpdateReasons.DRAW) {
             const data: DrawData = this.controller.drawData;

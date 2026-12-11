@@ -1084,6 +1084,8 @@ class JobPermission(OpenPolicyAgentPermission, DownloadExportedExtension):
 
             data = {
                 "id": self.obj.id,
+                "type": str(self.obj.type),
+                "is_task_job_assignee": self.obj.segment.task.is_job_staff(self.user_id),
                 "assignee": {"id": self.obj.assignee_id},
                 "organization": {"id": organization_id},
                 "task": {

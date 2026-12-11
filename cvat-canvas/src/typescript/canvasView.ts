@@ -1529,6 +1529,67 @@ export class CanvasViewImpl implements CanvasView, Listener {
         }
     }
 
+    private emitLiveShapeUpdate(state: any, shape: SVG.Shape | null): void {
+        if (!state || !shape) {
+            this.canvas.dispatchEvent(
+                new CustomEvent('canvas.liveupdate', {
+                    bubbles: false,
+                    cancelable: false,
+                    detail: null,
+                }),
+            );
+            return;
+        }
+
+        try {
+            let points: number[] = [];
+            let rotation = getRoundedRotation(shape);
+            while (rotation < 0) rotation += 360;
+            rotation %= 360;
+
+            if (state.shapeType === 'mask') {
+                const raw = Array.isArray(state.points) ? [...state.points] : [];
+                const x = Math.trunc(shape.x()) - this.geometry.offset;
+                const y = Math.trunc(shape.y()) - this.geometry.offset;
+                if (raw.length >= 4) {
+                    raw.splice(-4, 4, x, y, x + shape.width() - 1, y + shape.height() - 1);
+                }
+                points = raw;
+            } else if (state.shapeType === 'skeleton' && Array.isArray(state.elements)) {
+                state.elements.forEach((element: any) => {
+                    const elementShape = (shape as SVG.G).children()
+                        .find((child: SVG.Shape) => (
+                            child.id() === `cvat_canvas_shape_${element.clientID}`
+                        ));
+                    if (elementShape) {
+                        points.push(...this.translateFromCanvas(readPointsFromShape(elementShape)));
+                    }
+                });
+            } else {
+                let rawPts = readPointsFromShape(shape);
+                if (rotation) {
+                    rawPts = this.translatePointsFromRotatedShape(shape, rawPts);
+                }
+                points = this.translateFromCanvas(rawPts);
+            }
+
+            this.canvas.dispatchEvent(
+                new CustomEvent('canvas.liveupdate', {
+                    bubbles: false,
+                    cancelable: false,
+                    detail: {
+                        clientID: state.clientID,
+                        shapeType: state.shapeType,
+                        points,
+                        rotation,
+                    },
+                }),
+            );
+        } catch {
+            // Ignore transient incomplete SVG state during rapid drag/resize
+        }
+    }
+
     private draggable(
         state: any,
         shape: SVG.Shape,
@@ -1584,7 +1645,9 @@ export class CanvasViewImpl implements CanvasView, Listener {
                     skeletonSVGTemplate = skeletonSVGTemplate ?? makeSVGFromTemplate(state.label.structure.svg);
                     setupSkeletonEdges(shape as SVG.G, skeletonSVGTemplate);
                 }
+                this.emitLiveShapeUpdate(state, shape);
             }).on('dragend', (): void => {
+                this.emitLiveShapeUpdate(null, null);
                 if (aborted) {
                     this.resetViewPosition(state.clientID);
                     return;
@@ -1641,6 +1704,7 @@ export class CanvasViewImpl implements CanvasView, Listener {
                     );
                 }
             }).on('dragabort', (): void => {
+                this.emitLiveShapeUpdate(null, null);
                 onDragEnd();
                 this.draggableShape = null;
                 aborted = true;
@@ -1795,8 +1859,10 @@ export class CanvasViewImpl implements CanvasView, Listener {
                         setupSkeletonEdges(shape as SVG.G, skeletonSVGTemplate);
                         this.scheduleSkeletonResizerRefresh();
                     }
+                    this.emitLiveShapeUpdate(state, shape);
                 })
                 .on('resizedone', (): void => {
+                    this.emitLiveShapeUpdate(null, null);
                     if (aborted) {
                         this.resetViewPosition(state.clientID);
                         return;
@@ -1852,6 +1918,7 @@ export class CanvasViewImpl implements CanvasView, Listener {
                         );
                     }
                 }).on('resizeabort', () => {
+                    this.emitLiveShapeUpdate(null, null);
                     onResizeEnd();
                     aborted = true;
                     this.resizableShape = null;

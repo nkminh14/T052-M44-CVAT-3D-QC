@@ -169,6 +169,7 @@ export enum AnnotationActionTypes {
     UPDATE_BRUSH_TOOLS_CONFIG = 'UPDATE_BRUSH_TOOLS_CONFIG',
     HIGHLIGHT_CONFLICT = 'HIGHLIGHT_CONFCLICT',
     HOVERED_CHAPTER = 'HOVERED_CHAPTER',
+    SET_GROUND_TRUTH_INSTANCE = 'SET_GROUND_TRUTH_INSTANCE',
 }
 
 export enum AnnotationSource {
@@ -327,6 +328,7 @@ function lockStatesForReviewWorkspace(states: ObjectState[]): ObjectState[] {
 
 async function fetchAnnotations(predefinedFrame?: number): Promise<{
     states: CombinedState['annotation']['annotations']['states'];
+    groundTruthStates: CombinedState['annotation']['annotations']['groundTruthStates'];
     intervals: AudioIntervalState[];
     history: CombinedState['annotation']['annotations']['history'];
 }> {
@@ -338,8 +340,9 @@ async function fetchAnnotations(predefinedFrame?: number): Promise<{
 
     const fetchFrame = typeof predefinedFrame === 'undefined' ? frame : predefinedFrame;
     let states = await jobInstance.annotations.get(fetchFrame, showAllInterpolationTracks, filters);
+    let groundTruthStates: ObjectState[] = [];
 
-    if (jobInstance.type !== JobType.GROUND_TRUTH && showGroundTruth && groundTruthInstance) {
+    if (jobInstance.type !== JobType.GROUND_TRUTH && groundTruthInstance) {
         let gtFrame: number | null = fetchFrame;
 
         if (validationLayout) {
@@ -347,13 +350,24 @@ async function fetchAnnotations(predefinedFrame?: number): Promise<{
         }
 
         if (gtFrame !== null) {
-            let gtStates = await groundTruthInstance.annotations.get(gtFrame, showAllInterpolationTracks, filters);
-
-            if (workspace === Workspace.REVIEW) {
-                gtStates = presentStatesAsGroundTruth(gtStates);
+            try {
+                const rawGtStates = await groundTruthInstance.annotations.get(
+                    gtFrame,
+                    showAllInterpolationTracks,
+                    [],
+                );
+                groundTruthStates = presentStatesAsGroundTruth(rawGtStates);
+            } catch {
+                groundTruthStates = [];
             }
 
-            states.push(...gtStates);
+            if (showGroundTruth) {
+                let gtStates = await groundTruthInstance.annotations.get(gtFrame, showAllInterpolationTracks, filters);
+                if (workspace === Workspace.REVIEW) {
+                    gtStates = presentStatesAsGroundTruth(gtStates);
+                }
+                states.push(...gtStates);
+            }
         }
     }
 
@@ -367,6 +381,7 @@ async function fetchAnnotations(predefinedFrame?: number): Promise<{
 
     return {
         states,
+        groundTruthStates,
         intervals,
         history,
     };
@@ -375,12 +390,15 @@ async function fetchAnnotations(predefinedFrame?: number): Promise<{
 export function fetchAnnotationsAsync(): ThunkAction {
     return async (dispatch: ThunkDispatch): Promise<void> => {
         try {
-            const { states, intervals, history } = await fetchAnnotations();
+            const {
+                states, groundTruthStates, intervals, history,
+            } = await fetchAnnotations();
 
             await dispatch({
                 type: AnnotationActionTypes.FETCH_ANNOTATIONS_SUCCESS,
                 payload: {
                     states,
+                    groundTruthStates,
                     intervals,
                     history,
                 },
@@ -816,7 +834,7 @@ export function changeFrameAsync(
                 Math.round(1000 / frameSpeed) - currentTime + (state.annotation.player.frame.changeTime as number),
             );
 
-            const { states, history } = await fetchAnnotations(toFrame);
+            const { states, groundTruthStates, history } = await fetchAnnotations(toFrame);
 
             if (state.annotation.workspace === Workspace.REVIEW) {
                 userUnlockedInReviewMode.clear();
@@ -830,6 +848,7 @@ export function changeFrameAsync(
                     filename: data.filename,
                     relatedFiles: data.relatedFiles,
                     states,
+                    groundTruthStates,
                     history,
                     changeTime: currentTime + delay,
                     delay,
@@ -1069,15 +1088,27 @@ export function getJobAsync({
             let validationLayout = null;
             if (gtJob) {
                 await gtJob.annotations.clear({ reload: true }); // fetch gt annotations from the server
-                groundTruthJobFramesMeta = await cvat.frames.getMeta('job', gtJob.id);
-                validationLayout = await job.validationLayout();
+                try {
+                    groundTruthJobFramesMeta = await cvat.frames.getMeta('job', gtJob.id);
+                } catch {
+                    groundTruthJobFramesMeta = null;
+                }
+                try {
+                    validationLayout = await job.validationLayout();
+                } catch {
+                    validationLayout = null;
+                }
             }
 
             let conflicts: QualityConflict[] = [];
             if (gtJob) {
-                const [report] = await cvat.analytics.quality.reports({ jobID: job.id, target: 'job' });
-                if (report) {
-                    conflicts = await cvat.analytics.quality.conflicts({ reportID: report.id });
+                try {
+                    const [report] = await cvat.analytics.quality.reports({ jobID: job.id, target: 'job' });
+                    if (report) {
+                        conflicts = await cvat.analytics.quality.conflicts({ reportID: report.id });
+                    }
+                } catch {
+                    conflicts = [];
                 }
             }
 
@@ -1892,6 +1923,49 @@ export function updateEditedStateAsync(objectState: ObjectState | null): ThunkAc
         const { activeObjectHidden } = state.annotation.canvas;
         if (activeObjectHidden !== newActiveObjectHidden) {
             dispatch(changeHideActiveObjectAsync(newActiveObjectHidden));
+        }
+    };
+}
+
+export function refreshGroundTruthForActiveJobAsync(gtJob?: Job): ThunkAction {
+    return async (dispatch: ThunkDispatch, getState): Promise<void> => {
+        try {
+            const state = getState();
+            const currentJob = state.annotation.job.instance;
+            if (!currentJob || currentJob.type === JobType.GROUND_TRUTH) {
+                return;
+            }
+
+            let resolvedGtJob = gtJob || state.annotation.job.groundTruthInfo.groundTruthInstance;
+            if (!resolvedGtJob || !resolvedGtJob.labels?.length) {
+                const [fetched] = await cvat.jobs.get({
+                    taskID: currentJob.taskId,
+                    type: JobType.GROUND_TRUTH,
+                });
+                resolvedGtJob = fetched || resolvedGtJob || null;
+            }
+            if (!resolvedGtJob) {
+                return;
+            }
+
+            await resolvedGtJob.annotations.clear({ reload: true });
+            let groundTruthJobFramesMeta = null;
+            try {
+                groundTruthJobFramesMeta = await cvat.frames.getMeta('job', resolvedGtJob.id);
+            } catch {
+                groundTruthJobFramesMeta = null;
+            }
+
+            dispatch({
+                type: AnnotationActionTypes.SET_GROUND_TRUTH_INSTANCE,
+                payload: {
+                    groundTruthInstance: resolvedGtJob,
+                    groundTruthJobFramesMeta,
+                },
+            });
+            dispatch(fetchAnnotationsAsync());
+        } catch {
+            // Ignore refresh error if GT job is not accessible
         }
     };
 }

@@ -76,6 +76,7 @@ import {
     M44VeloTargetHint,
     useM44StoreSnapshot,
 } from 'utils/m44-store';
+import { buildM44SceneFromGroundTruthStates } from 'utils/live-gt-compare';
 import { scrollAndExpandState } from 'utils/objects-sidebar';
 import { shallowEqual } from 'utils/redux';
 import './m44-qc-panel.scss';
@@ -156,6 +157,7 @@ export default function M44QCPanel(): JSX.Element | null {
 
     const {
         jobInstance,
+        groundTruthInstance,
         jobMeta,
         jobFrameNumbers,
         frameNumber,
@@ -163,6 +165,7 @@ export default function M44QCPanel(): JSX.Element | null {
         frameFetching,
         relatedFiles,
         annotations,
+        groundTruthStates,
         activatedStateID,
         canvasInstance,
         canvasReady,
@@ -170,6 +173,7 @@ export default function M44QCPanel(): JSX.Element | null {
         sidebarCollapsed,
     } = useSelector((state: CombinedState) => ({
         jobInstance: state.annotation.job.instance as Job | null,
+        groundTruthInstance: state.annotation.job.groundTruthInfo.groundTruthInstance as Job | null,
         jobMeta: state.annotation.job.meta as FramesMetaData | null,
         jobFrameNumbers: state.annotation.job.frameNumbers,
         frameNumber: state.annotation.player.frame.number,
@@ -177,6 +181,7 @@ export default function M44QCPanel(): JSX.Element | null {
         frameFetching: state.annotation.player.frame.fetching,
         relatedFiles: state.annotation.player.frame.relatedFiles,
         annotations: state.annotation.annotations.states as ObjectState[],
+        groundTruthStates: (state.annotation.annotations.groundTruthStates || []) as ObjectState[],
         activatedStateID: state.annotation.annotations.activatedStateID,
         canvasInstance: state.annotation.canvas.instance as Canvas3d | null,
         canvasReady: state.annotation.canvas.ready,
@@ -460,7 +465,17 @@ export default function M44QCPanel(): JSX.Element | null {
 
         const w = resolvedFrame.imageWidth || 1242;
         const h = resolvedFrame.imageHeight || 375;
-        const projectionTarget = resolvedFrame.scene || {
+        const serverGtScene = !resolvedFrame.scene && groundTruthStates.length > 0 ?
+            buildM44SceneFromGroundTruthStates(
+                groundTruthStates,
+                resolvedFrame.calibOnly,
+                w,
+                h,
+                frameStem || `Frame #${frameNumber}`,
+            ) :
+            null;
+        const effectiveScene = resolvedFrame.scene || serverGtScene;
+        const projectionTarget = effectiveScene || {
             ...resolvedFrame.calibOnly,
             w,
             h,
@@ -472,9 +487,10 @@ export default function M44QCPanel(): JSX.Element | null {
                 allowedLabelIds: cuboidLabels.length > 0 ? allowedSet : null,
                 livePointsOverride: snap.livePointsOverride,
             });
-            const activeScene = (snap.hasRunCheck || snap.indexedFrameCount.labels > 0) ?
-                resolvedFrame.scene :
-                null;
+            const hasLocalOrServerRefs = snap.hasRunCheck ||
+                snap.indexedFrameCount.labels > 0 ||
+                Boolean(serverGtScene);
+            const activeScene = hasLocalOrServerRefs ? effectiveScene : null;
             return evaluateSingleFrameReport({
                 frameNumber,
                 frameStem,
@@ -503,12 +519,14 @@ export default function M44QCPanel(): JSX.Element | null {
         snap.livePointsOverride,
         snap.hasRunCheck,
         snap.indexedFrameCount.labels,
+        groundTruthStates,
     ]);
 
     // Automatic Full-Task Multi-Frame Scanner
     useEffect(() => {
-        const shouldEvaluate = snap.hasRunCheck || snap.indexedFrameCount.labels > 0;
-        if (!jobInstance || !shouldEvaluate || snap.indexedFrameCount.labels === 0) {
+        const hasServerGt = Boolean(groundTruthInstance);
+        const shouldEvaluate = snap.hasRunCheck || snap.indexedFrameCount.labels > 0 || hasServerGt;
+        if (!jobInstance || !shouldEvaluate || (snap.indexedFrameCount.labels === 0 && !hasServerGt)) {
             setOtherFrameReports({});
             setScanningProgress(null);
             return undefined;
@@ -566,7 +584,26 @@ export default function M44QCPanel(): JSX.Element | null {
                         if (cancelled) return;
                         const w = resolved.imageWidth || 1242;
                         const h = resolved.imageHeight || 375;
-                        const target = resolved.scene || { ...resolved.calibOnly, w, h };
+                        let frameScene = resolved.scene;
+                        if (!frameScene && groundTruthInstance) {
+                            try {
+                                const gtFrameStates = await groundTruthInstance.annotations.get(
+                                    desc.frameNumber,
+                                    true,
+                                    [],
+                                );
+                                frameScene = buildM44SceneFromGroundTruthStates(
+                                    gtFrameStates,
+                                    resolved.calibOnly,
+                                    w,
+                                    h,
+                                    desc.stem || `Frame #${desc.frameNumber}`,
+                                );
+                            } catch {
+                                frameScene = null;
+                            }
+                        }
+                        const target = frameScene || { ...resolved.calibOnly, w, h };
                         const cuboids = buildProjectedCuboidsFromCVAT(frameStates, target, {
                             allowedLabelIds: allowedSet,
                         });
@@ -574,7 +611,7 @@ export default function M44QCPanel(): JSX.Element | null {
                             frameNumber: desc.frameNumber,
                             frameStem: desc.stem,
                             frameFilename: desc.filename,
-                            scene: resolved.scene,
+                            scene: frameScene,
                             cuboids,
                         });
                     } catch (err: unknown) {
@@ -613,6 +650,7 @@ export default function M44QCPanel(): JSX.Element | null {
         snap.datasetRevision,
         snap.indexedFrameCount.labels,
         manualScanSeq,
+        groundTruthInstance,
     ]);
 
     // Merge live current frame + scanned other frames

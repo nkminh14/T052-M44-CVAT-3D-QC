@@ -17,6 +17,7 @@ import IssueAggregatorComponent from 'components/annotation-page/review/issues-a
 import RemoveConfirmComponent from 'components/annotation-page/standard-workspace/remove-confirm';
 import PropagateConfirmComponent from 'components/annotation-page/standard-workspace/propagate-confirm';
 import BrushTools from 'components/annotation-page/canvas/views/canvas2d/brush-tools';
+import LiveGTOverlay from 'components/annotation-page/live-gt-overlay/live-gt-overlay';
 
 export default function StandardWorkspaceComponent(): JSX.Element {
     return (
@@ -25,6 +26,7 @@ export default function StandardWorkspaceComponent(): JSX.Element {
             <CanvasLayout />
             <BrushTools />
             <ObjectSideBarComponent objectsList={<ObjectsListContainer />} />
+            <LiveGTOverlay />
             <PropagateConfirmComponent />
             <CanvasContextMenuContainer />
             <CanvasPointContextMenuComponent />

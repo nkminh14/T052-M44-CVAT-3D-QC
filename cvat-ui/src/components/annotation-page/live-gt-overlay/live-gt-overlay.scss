@@ -1,0 +1,187 @@
+// Copyright (C) CVAT.ai Corporation
+//
+// SPDX-License-Identifier: MIT
+
+/* Direct 2D SVG shape border & glow coloring while labeling */
+#cvat_canvas_content {
+    [data-gt-status='pass'],
+    [data-gt-status='pass'] rect,
+    [data-gt-status='pass'] polygon,
+    [data-gt-status='pass'] polyline,
+    [data-gt-status='pass'] ellipse,
+    [data-gt-status='pass'] line,
+    [data-gt-status='pass'] circle {
+        stroke: #52c41a !important;
+        filter: drop-shadow(0 0 3px rgba(82, 196, 26, 0.85));
+    }
+
+    [data-gt-status='warn'],
+    [data-gt-status='warn'] rect,
+    [data-gt-status='warn'] polygon,
+    [data-gt-status='warn'] polyline,
+    [data-gt-status='warn'] ellipse,
+    [data-gt-status='warn'] line,
+    [data-gt-status='warn'] circle {
+        stroke: #faad14 !important;
+        filter: drop-shadow(0 0 3px rgba(250, 173, 20, 0.9));
+    }
+
+    [data-gt-status='fail'],
+    [data-gt-status='fail'] rect,
+    [data-gt-status='fail'] polygon,
+    [data-gt-status='fail'] polyline,
+    [data-gt-status='fail'] ellipse,
+    [data-gt-status='fail'] line,
+    [data-gt-status='fail'] circle {
+        stroke: #ff4d4f !important;
+        filter: drop-shadow(0 0 3.5px rgba(255, 77, 79, 0.92));
+    }
+}
+
+/* Compact top-center Live GT Comparison Bar */
+.cvat-live-gt-bar {
+    position: fixed;
+    top: 54px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 105;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: rgba(17, 24, 39, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
+    color: #f3f4f6;
+    font-size: 12px;
+    line-height: 1.3;
+    user-select: none;
+    backdrop-filter: blur(6px);
+
+    .cvat-live-gt-bar-title {
+        font-weight: 600;
+        color: #93c5fd;
+        white-space: nowrap;
+    }
+
+    .cvat-live-gt-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-weight: 600;
+        font-size: 11.5px;
+        white-space: nowrap;
+
+        &.is-pass {
+            background: rgba(82, 196, 26, 0.2);
+            border: 1px solid rgba(82, 196, 26, 0.65);
+            color: #95de64;
+        }
+
+        &.is-warn {
+            background: rgba(250, 173, 20, 0.2);
+            border: 1px solid rgba(250, 173, 20, 0.65);
+            color: #ffd666;
+        }
+
+        &.is-fail {
+            background: rgba(255, 77, 79, 0.2);
+            border: 1px solid rgba(255, 77, 79, 0.65);
+            color: #ff7875;
+        }
+
+        &.is-score {
+            background: rgba(59, 130, 246, 0.2);
+            border: 1px solid rgba(96, 165, 250, 0.5);
+            color: #bfdbfe;
+        }
+    }
+
+    .cvat-live-gt-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        background: rgba(255, 255, 255, 0.06);
+        color: #e5e7eb;
+        font-size: 11.5px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+
+        &:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+
+        &.is-active {
+            background: rgba(24, 144, 255, 0.26);
+            border-color: rgba(64, 169, 255, 0.75);
+            color: #bae7ff;
+        }
+    }
+
+    .cvat-live-gt-threshold-select {
+        background: rgba(255, 255, 255, 0.08);
+        color: #f9fafb;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 999px;
+        padding: 1px 6px;
+        font-size: 11.5px;
+        cursor: pointer;
+        outline: none;
+
+        option {
+            background: #1f2937;
+            color: #f9fafb;
+        }
+    }
+}
+
+/* Floating inline metric/warning tag directly attached to the active/drawn shape */
+.cvat-live-gt-floating-tag {
+    position: fixed;
+    z-index: 106;
+    pointer-events: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.35;
+    white-space: nowrap;
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(4px);
+    transition: background-color 0.08s ease, border-color 0.08s ease;
+
+    &.is-pass {
+        background: rgba(20, 48, 16, 0.92);
+        border: 1.5px solid #52c41a;
+        color: #b7eb8f;
+    }
+
+    &.is-warn {
+        background: rgba(58, 39, 8, 0.92);
+        border: 1.5px solid #faad14;
+        color: #ffe58f;
+    }
+
+    &.is-fail {
+        background: rgba(61, 16, 18, 0.93);
+        border: 1.5px solid #ff4d4f;
+        color: #ffa39e;
+    }
+
+    &.is-3d-banner {
+        top: 90px;
+        left: 50%;
+        transform: translateX(-50%);
+        padding: 5px 12px;
+        font-size: 12.5px;
+    }
+}

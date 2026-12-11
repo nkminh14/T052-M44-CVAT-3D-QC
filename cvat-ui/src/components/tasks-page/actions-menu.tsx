@@ -16,7 +16,7 @@ import { useDropdownEditField, usePlugins } from 'utils/hooks';
 
 import { CombinedState } from 'reducers';
 import { exportActions } from 'actions/export-actions';
-import { importActions } from 'actions/import-actions';
+import { importActions, openImportReferenceLabelsAsync } from 'actions/import-actions';
 import { modelsActions } from 'actions/models-actions';
 import { mergeConsensusJobsAsync } from 'actions/consensus-actions';
 
@@ -106,6 +106,10 @@ function TaskActionsComponent(props: Readonly<Props>): JSX.Element {
 
     const onUploadAnnotations = useCallback(() => {
         dispatch(importActions.openImportDatasetModal(taskInstance));
+    }, [taskInstance]);
+
+    const onImportReferenceLabels = useCallback(() => {
+        dispatch(openImportReferenceLabelsAsync(taskInstance));
     }, [taskInstance]);
 
     const onRunAutoAnnotation = useCallback(() => {
@@ -262,6 +266,7 @@ function TaskActionsComponent(props: Readonly<Props>): JSX.Element {
             onMergeConsensusJobs: taskInstance.consensusEnabled ? onMergeConsensusJobs : null,
             onOpenBugTracker: taskInstance.bugTracker ? onOpenBugTracker : null,
             onUploadAnnotations,
+            onImportReferenceLabels,
             onExportDataset,
             onBackupTask,
             onRunAutoAnnotation,

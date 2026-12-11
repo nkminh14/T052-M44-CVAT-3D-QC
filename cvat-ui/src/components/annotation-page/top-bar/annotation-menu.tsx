@@ -24,12 +24,13 @@ import {
     removeAnnotationsAsync as removeAnnotationsAsyncAction,
 } from 'actions/annotation-actions';
 import { exportActions } from 'actions/export-actions';
-import { importActions } from 'actions/import-actions';
+import { importActions, openImportReferenceLabelsAsync } from 'actions/import-actions';
 import { updateJobAsync } from 'actions/jobs-actions';
 import RemoveAnnotationsConfirm, { RemoveAnnotationsConfirmProps } from './remove-annotations-confirm';
 
 export enum Actions {
     LOAD_JOB_ANNO = 'load_job_anno',
+    IMPORT_REF_LABELS = 'import_ref_labels',
     EXPORT_JOB_DATASET = 'export_job_dataset',
     REMOVE_ANNOTATIONS = 'remove_annotations',
     RUN_ACTIONS = 'run_actions',
@@ -83,6 +84,10 @@ function AnnotationMenuComponent(props: Props): JSX.Element {
         dispatch(importActions.openImportDatasetModal(jobInstance));
     }, [jobInstance]);
 
+    const importReferenceLabels = useCallback(() => {
+        dispatch(openImportReferenceLabelsAsync(jobInstance.taskId));
+    }, [jobInstance.taskId]);
+
     const changeState = useCallback((state: JobState) => {
         dispatch(updateJobAsync(jobInstance, { state })).then(() => {
             message.info('Job state updated', 2);
@@ -112,6 +117,12 @@ function AnnotationMenuComponent(props: Props): JSX.Element {
         label: 'Upload annotations',
         onClick: uploadAnnotations,
     }, 10]);
+
+    menuItems.push([{
+        key: Actions.IMPORT_REF_LABELS,
+        label: 'Import label mẫu (Task)',
+        onClick: importReferenceLabels,
+    }, 15]);
 
     menuItems.push([{
         key: Actions.EXPORT_JOB_DATASET,

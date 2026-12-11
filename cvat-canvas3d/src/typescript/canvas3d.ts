@@ -43,6 +43,13 @@ interface Canvas3d {
         boxHint?: { l: number; w: number; h: number; rz: number } | null,
     ): void;
     clearTargetHint(): void;
+    setObjectsStatusColors(
+        colorsByClientId: Record<number, string>,
+        previewColor?: string | null,
+    ): void;
+    setReferenceCuboids(
+        refs: Array<{ id: string; points: number[]; color?: string }>,
+    ): void;
     group(groupData: GroupData): void;
     merge(mergeData: MergeData): void;
     split(splitData: SplitData): void;
@@ -131,6 +138,19 @@ class Canvas3dImpl implements Canvas3d {
 
     public clearTargetHint(): void {
         this.view.clearTargetHint();
+    }
+
+    public setObjectsStatusColors(
+        colorsByClientId: Record<number, string>,
+        previewColor: string | null = null,
+    ): void {
+        this.view.setObjectsStatusColors(colorsByClientId, previewColor);
+    }
+
+    public setReferenceCuboids(
+        refs: Array<{ id: string; points: number[]; color?: string }>,
+    ): void {
+        this.view.setReferenceCuboids(refs);
     }
 
     public fit(): void {

@@ -1,0 +1,10 @@
+FROM cvat/server:v2.74.1-base
+
+USER root
+COPY cvat/apps/engine/serializers.py /opt/cvat/cvat/apps/engine/serializers.py
+COPY cvat/apps/engine/task.py /opt/cvat/cvat/apps/engine/task.py
+COPY cvat/apps/engine/permissions.py /opt/cvat/cvat/apps/engine/permissions.py
+COPY cvat/apps/engine/rules/jobs.rego /opt/cvat/cvat/apps/engine/rules/jobs.rego
+COPY cvat/apps/dataset_manager/formats/velodynepoint.py /opt/cvat/cvat/apps/dataset_manager/formats/velodynepoint.py
+
+USER django

@@ -963,6 +963,7 @@ export interface AnnotationState {
         collapsed: Record<number, boolean>;
         collapsedAll: boolean;
         states: any[];
+        groundTruthStates: any[];
         filters: object[];
         renderData: RenderData;
         resetGroupFlag: boolean;

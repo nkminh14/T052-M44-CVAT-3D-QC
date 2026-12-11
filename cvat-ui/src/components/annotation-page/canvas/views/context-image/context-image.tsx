@@ -166,7 +166,6 @@ function ContextImage(props: Props): JSX.Element {
 
             const overlay = m44Store.getOverlayState();
             const showRefs = Boolean(
-                (m44Snap.hasRunCheck || m44Snap.indexedFrameCount.labels > 0) &&
                 overlay.frameNumber === frameIndex &&
                 overlay.scene?.refs?.length,
             );
@@ -299,8 +298,8 @@ function ContextImage(props: Props): JSX.Element {
         if (!is3D || defaultFrameOffset !== 0 || !m44Snap.showProjectionOn2D) return null;
         const overlay = m44Store.getOverlayState();
         const hasRefs = Boolean(
-            (m44Snap.hasRunCheck || m44Snap.indexedFrameCount.labels > 0) &&
             overlay.frameNumber === frameIndex &&
+            overlay.scene?.refs?.length &&
             overlay.results.length > 0,
         );
 

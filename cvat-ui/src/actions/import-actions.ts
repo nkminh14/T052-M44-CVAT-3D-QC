@@ -3,12 +3,18 @@
 //
 // SPDX-License-Identifier: MIT
 
+import notification from 'antd/lib/notification';
+import message from 'antd/lib/message';
 import { createAction, ActionUnion, ThunkAction } from 'utils/redux';
 import {
-    getCore, Storage, Job, Task, Project, ProjectOrTaskOrJob,
+    getCore, Storage, Job, JobType, MediaType, Task, Project, ProjectOrTaskOrJob,
 } from 'cvat-core-wrapper';
 import { getProjectsAsync } from './projects-actions';
-import { AnnotationActionTypes, fetchAnnotationsAsync } from './annotation-actions';
+import {
+    AnnotationActionTypes,
+    fetchAnnotationsAsync,
+    refreshGroundTruthForActiveJobAsync,
+} from './annotation-actions';
 import {
     listen, RequestInstanceType,
     RequestsActions, updateRequestProgress,
@@ -132,16 +138,21 @@ export const importDatasetAsync = (
                 await (instance as Job).annotations.clear({ reload: true });
                 await (instance as Job).actions.clear();
 
-                // first set empty objects list
-                // to escape some problems in canvas when shape with the same
-                // clientID has different type (polygon, rectangle) for example
-                dispatch({ type: AnnotationActionTypes.UPLOAD_JOB_ANNOTATIONS_SUCCESS });
-
                 const relevantInstance = getState().annotation.job.instance;
                 if (relevantInstance && relevantInstance.id === instance.id) {
+                    // first set empty objects list
+                    // to escape some problems in canvas when shape with the same
+                    // clientID has different type (polygon, rectangle) for example
+                    dispatch({ type: AnnotationActionTypes.UPLOAD_JOB_ANNOTATIONS_SUCCESS });
                     setTimeout(() => {
                         dispatch(fetchAnnotationsAsync());
                     });
+                } else if (
+                    (instance as Job).type === JobType.GROUND_TRUTH &&
+                    relevantInstance &&
+                    relevantInstance.taskId === (instance as Job).taskId
+                ) {
+                    dispatch(refreshGroundTruthForActiveJobAsync(instance as Job));
                 }
             }
         } catch (error) {
@@ -215,5 +226,80 @@ export async function listenImportDatasetAsync(
         dispatch(importActions.importDatasetFailed(instance, resource, error));
     }
 }
+
+export const openImportReferenceLabelsAsync = (
+    taskOrTaskId: Task | number,
+): ThunkAction => (
+    async (dispatch) => {
+        const hideLoading = message.loading('Đang chuẩn bị kho Label mẫu (Ground Truth) cho Task...', 0);
+        try {
+            let taskInstance: Task;
+            if (typeof taskOrTaskId === 'number') {
+                const [fetchedTask] = await core.tasks.get({ id: taskOrTaskId });
+                if (!fetchedTask) {
+                    throw new Error(`Không tìm thấy Task #${taskOrTaskId}`);
+                }
+                taskInstance = fetchedTask;
+            } else {
+                taskInstance = taskOrTaskId;
+            }
+
+            const existingGtJobs: Job[] = await core.jobs.get({
+                taskID: taskInstance.id,
+                type: JobType.GROUND_TRUTH,
+            });
+
+            let gtJob: Job | null = existingGtJobs[0] ?? null;
+            if (!gtJob) {
+                const initialData = {
+                    type: JobType.GROUND_TRUTH,
+                    task_id: taskInstance.id,
+                };
+                const jobToCreate = new core.classes.Job(initialData);
+                let extras: Record<string, unknown> = {};
+
+                if (taskInstance.mediaType !== MediaType.AUDIO) {
+                    let validFrames: number[] = [];
+                    try {
+                        const taskMeta = await core.frames.getMeta('task', taskInstance.id);
+                        const deleted = taskMeta?.deletedFrames || {};
+                        for (let i = 0; i < taskInstance.size; i++) {
+                            if (!deleted[i]) {
+                                validFrames.push(i);
+                            }
+                        }
+                    } catch {
+                        validFrames = Array.from({ length: taskInstance.size }, (_, idx) => idx);
+                    }
+
+                    if (!validFrames.length && taskInstance.size > 0) {
+                        validFrames = Array.from({ length: taskInstance.size }, (_, idx) => idx);
+                    }
+
+                    extras = {
+                        frame_selection_method: 'manual',
+                        frames: validFrames,
+                    };
+                }
+
+                const createdJob = await jobToCreate.save(extras);
+                const [hydratedGtJob] = await core.jobs.get({
+                    taskID: taskInstance.id,
+                    type: JobType.GROUND_TRUTH,
+                });
+                gtJob = hydratedGtJob || createdJob;
+            }
+
+            dispatch(importActions.openImportDatasetModal(gtJob));
+        } catch (error: unknown) {
+            notification.error({
+                message: 'Không thể khởi tạo Import label mẫu cho Task',
+                description: error instanceof Error ? error.message : String(error),
+            });
+        } finally {
+            hideLoading();
+        }
+    }
+);
 
 export type ImportActions = ActionUnion<typeof importActions>;
