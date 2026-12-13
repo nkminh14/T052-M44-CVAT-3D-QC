@@ -5,6 +5,18 @@
 > **Nền tảng tích hợp:** [CVAT Community v2.74.1](https://github.com/cvat-ai/cvat) (`cvat-ui` & `cvat-canvas3d`)  
 > **Chuẩn thuật toán đối chiếu:** [`M44-Cuboid-QC-Batch.html`](./M44-Cuboid-QC-Batch.html)
 
+## Tích hợp checker KITTI Object của nhóm nghiên cứu
+
+Trang **Task** có thêm nút **M44 · QC KITTI Object**. Chọn đồng thời ZIP `label_2` và `calib` của KITTI Object (hoặc thư mục chứa hai thư mục con đó), nhập ngưỡng IoU cho lần kiểm tra, rồi chọn **Quét lô ảnh**. Kết quả xếp các cặp `Car` theo mức cần xem lại, hiển thị bbox 2D và 12 cạnh cuboid chiếu trên ảnh camera, và mở đúng frame trong job CVAT. Frame thiếu nguồn hoặc ảnh được báo riêng, không được tính là đã đo.
+
+Chế độ này dùng bbox và cuboid từ **cùng một dòng nhãn KITTI** với ma trận camera `P2`; nó **khác** nút **Kiểm tra M44** trong job 3D vốn kiểm tra cuboid CVAT đang gán. Kết quả chỉ tồn tại trong phiên trình duyệt, không ghi đè annotation và không tự xác nhận lỗi nhãn. Chưa có ngưỡng triển khai được phê duyệt; `FLAG` là ứng viên để người duyệt xem, còn `REVIEW` biểu thị chưa đủ điều kiện kết luận. Mismatch Recall trên lỗi tự nhiên và sai số tái chiếu theo điểm vật lý độc lập vẫn chưa có bằng chứng để công bố.
+
+**Build và chạy trong môi trường QA riêng:** từ gốc repo, chạy `docker build -f Dockerfile.ui -t cvat/ui:m44-kitti-checker-integration-local .`. Trên PowerShell, tạo config cổng/volume/network riêng bằng `& dev/prepare_m44_qa_compose.ps1 -Project m44-ui-demo -Port 18181 -Out outputs/m44-ui-demo`, xem `docker compose -f outputs/m44-ui-demo/compose.qa.json config`, rồi chạy `docker compose -f outputs/m44-ui-demo/compose.qa.json up -d cvat_server cvat_ui traefik cvat_worker_import cvat_worker_chunks`. Không thay image hoặc Compose project production. Trên máy này, stack nghiệm thu hiện dùng cổng `18180`, Task #2 và Job #1–#3; ID có thể khác khi tạo QA mới.
+
+**Tạo Task và dùng QC:** tạo Task annotation 2D từ ZIP ảnh `image_2` với tên sáu chữ số, label `Car` và segment size `3` nếu muốn thử nhiều Job. Nạp ZIP `label_2`/`calib` trong panel M44, nhập ngưỡng minh họa, quét, chọn cặp và bấm **Mở frame trong job**. Xem [hướng dẫn người dùng](docs/m44-kitti-object-user-guide.md), [nghiệm thu browser trên KITTI thật](docs/m44-kitti-object-acceptance.md), [runbook demo](docs/demo/M44_demo_runbook.md) và [xử lý sự cố](docs/demo/troubleshooting.md).
+
+**Kiểm chứng:** `node dev/verify_m44_kitti_task_qc.mjs` và `node dev/verify_m44_parity.mjs` kiểm tra hai lõi riêng. Bản QA mới còn qua 34/34 cặp parity Python–TypeScript, các ca ZIP độc hại và luồng browser trên Task #2 với 1 annotation QA không đổi. Script và manifest fixture nằm trong `dev/`; ảnh KITTI, credentials và log QA chỉ nằm ở `outputs/`, không vào Git. Ngưỡng production vẫn chưa được duyệt.
+
 ---
 
 ## Mục lục

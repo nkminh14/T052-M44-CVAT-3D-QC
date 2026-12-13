@@ -193,7 +193,7 @@ export class Canvas3dViewImpl implements Canvas3dView, Listener {
             }
 
             for (const view of BOTTOM_VIEWS) {
-                const edges = cuboid[view]?.getObjectByName(constants.CUBOID_EDGE_NAME) as THREE.LineSegments | undefined;
+                const edges = cuboid[view]?.getObjectByName(consts.CUBOID_EDGE_NAME) as THREE.LineSegments | undefined;
                 if (edges && edges.material) {
                     (edges.material as THREE.LineBasicMaterial).color.set(statusColor || '#ffffff');
                 }

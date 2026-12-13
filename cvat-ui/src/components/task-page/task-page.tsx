@@ -26,6 +26,7 @@ import { CombinedState } from 'reducers';
 import { updateTaskAsync, updateTaskMetadataAsync } from 'actions/tasks-actions';
 import TopBarComponent from './top-bar';
 import DetailsComponent from './details';
+import M44KittiTaskQC from './m44-kitti-task-qc';
 import { getCloudStorageById } from './cloud-storage-editor';
 
 const core = getCore();
@@ -150,6 +151,9 @@ function TaskPageComponent(): JSX.Element {
                         onUpdateTaskMeta={onUpdateTaskMeta}
                         labelsEditorProps={labelsEditorProps}
                     />
+                    {taskMeta && taskInstance.mode === 'annotation' && !isAudioTask && (
+                        <M44KittiTaskQC key={taskInstance.id} task={taskInstance} meta={taskMeta} />
+                    )}
                     <JobListComponent task={taskInstance} onJobUpdate={onJobUpdate} />
                 </Col>
             </Row>

@@ -68,6 +68,7 @@ export interface M44Metric {
     px: number;
     norm: number;
     m: number;
+    gate: number;
     valid: boolean;
     rank: number;
 }
@@ -83,6 +84,7 @@ export interface M44AssessRow {
     px?: number;
     norm?: number;
     m?: number;
+    gate?: number;
     valid?: boolean;
     rank?: number;
     score?: number;
@@ -216,6 +218,7 @@ export function metric(o: M44ProjectedCuboid, r: M44KittiRef): M44Metric {
         px,
         norm,
         m,
+        gate,
         valid: m <= gate,
         rank: 0.75 * Math.max(0, 1 - m / gate) + 0.25 * iou,
     };
