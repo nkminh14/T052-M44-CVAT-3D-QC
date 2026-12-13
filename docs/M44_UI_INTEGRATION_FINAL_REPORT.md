@@ -37,7 +37,7 @@ Browser ghi HTTP 401 trước login, 404 `user-agreements` và 503 Lambda tùy c
 | ZIP security + archive thật | PASS: từ chối path traversal/trùng/oversize/ZIP hỏng; index được 7.481 mã frame từ archive label/calib chính thức. |
 | Existing M44 parity | PASS: 9 nhóm đối chiếu TypeScript với `M44-Cuboid-QC-Batch.html`. |
 | TypeScript | PASS: `tsc --noEmit` cho UI. |
-| UI build | PASS: Docker image `cvat/ui:m44-kitti-checker-integration-local`, ID `sha256:f3aec45b68099fad92305f13d5df6ccb0a25648050bef330ea4cac2ae699eec7`; Webpack chỉ cảnh báo bundle size. QA container đang dùng đúng ID này. |
+| UI build | PASS: Docker image `cvat/ui:m44-kitti-checker-integration-local`, ID `sha256:0f6a68839bed20d1a83a9f8973107f145e1c0ec9334bfc4c020b9650223724da` (build với `--provenance=false` để digest ổn định); Webpack chỉ cảnh báo bundle size. QA container đang dùng đúng ID này. |
 | CVAT backend smoke | PASS: `manage.py check` báo 0 issue trên server QA. |
 | Browser | PASS: 15 gate trong Chrome headless, log và screenshot thật cục bộ. |
 | Repo-wide lint | **BLOCKED:** ESLint 10 với `.eslintrc` cũ; ESLint 8 retry không nhận `plugin:security/recommended` mới. Lint tập trung năm file TypeScript bằng flat config QA: **0 error**, hai warning vô hại do directive không dùng trong config rút gọn. Không gọi lint toàn repo là PASS. |
