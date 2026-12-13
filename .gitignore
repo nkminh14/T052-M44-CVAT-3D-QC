@@ -1,5 +1,7 @@
 # Project Specific
 /data/
+/outputs/
+/presentations/
 /events/
 /share/
 /static/
