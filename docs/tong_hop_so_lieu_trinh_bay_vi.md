@@ -75,11 +75,11 @@ Trên cùng holdout, chuyển từ `0,85` sang `0,96` tăng recall **16,52 đi�
 
 > “Chúng tôi đã đưa M44 vào luồng QC trên 50 frame có nhãn 3D do người gán, gồm 266 cuboid Car. Hệ thống ghép và chấm 110 cặp bbox–cuboid, đưa ra ba cảnh báo để người duyệt ưu tiên kiểm tra, đồng thời tách rõ các ca ngoài ảnh hoặc chưa ghép được. Để đo có kiểm soát, chúng tôi tạo benchmark trên ảnh KITTI thật với 9.112 mẫu, được audit độc lập toàn bộ. Trên 20 frame mới chưa dùng để chọn ngưỡng, kịch bản IoU 0,96 phát hiện 35,63% lỗi synthetic và không báo nhầm trong 101 Car sạch được quan sát. Bộ phần mềm vượt qua 118 bài kiểm thử. Đây là bằng chứng vững cho demo/pilot và benchmark có thể tái lập; bước tiếp theo là xác nhận lỗi tự nhiên bằng người duyệt độc lập và đo tải CVAT trước khi quyết định ngưỡng triển khai.”
 
-## Nguồn đối chiếu chính
+## Nguồn đối chiếu chính *(nằm trong gói báo cáo & dữ liệu lưu ngoài repo)*
 
-- [QC nhãn người gán A/B/C — 50 frame](cvat-integration.md#bổ-sung-lô-b--kết-quả-tổng-hợp-abc)
-- [Đánh giá 110 ca tự nhiên](WP3_natural_review_report.md)
-- [Báo cáo benchmark gốc](final_report.md)
-- [Holdout và đánh đổi ngưỡng](WP5_threshold_report.md)
-- [Nghiệm thu CVAT](cvat_acceptance_report.md)
-- [Audit khoa học](../outputs/research_final/final_scientific_audit.json)
+- `cvat-integration.md` — QC nhãn người gán A/B/C (50 frame)
+- `WP3_natural_review_report.md` — Đánh giá 110 ca tự nhiên
+- `final_report.md` — Báo cáo benchmark gốc (40 frame / 9.112 mẫu)
+- `WP5_threshold_report.md` — Holdout 20 frame và đánh đổi ngưỡng
+- `cvat_acceptance_report.md` — Nghiệm thu tích hợp CVAT
+- `final_scientific_audit.json` — Audit khoa học tự động
