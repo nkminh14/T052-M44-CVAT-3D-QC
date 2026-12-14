@@ -1,0 +1,9 @@
+services:
+  traefik:
+    environment:
+      TRAEFIK_ENTRYPOINTS_web_FORWARDEDHEADERS_TRUSTEDIPS: "172.16.0.0/12,10.0.0.0/8,192.168.0.0/16,127.0.0.1/32"
+
+  cvat_server:
+    labels:
+      traefik.http.middlewares.no-gzip-req.headers.customrequestheaders.Accept-Encoding: "identity"
+      traefik.http.routers.cvat.middlewares: "no-gzip-req@docker"

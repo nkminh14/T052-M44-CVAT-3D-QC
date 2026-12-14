@@ -862,6 +862,50 @@ class M44Store {
             };
         }
     }
+
+    public async loadBundledDemoDataset(frameStems: string[], currentStem: string): Promise<number> {
+        const mod = await import(/* webpackChunkName: "m44-demo-preset" */ './m44-demo-preset.json');
+        const preset = (mod.default || mod) as {
+            labels: Record<string, string>;
+            calibs: Record<string, string>;
+        };
+        const labelMap = preset.labels || {};
+        const calibMap = preset.calibs || {};
+
+        const wantedStems = Array.from(new Set(
+            frameStems.map((s) => s.trim()).filter(Boolean),
+        ));
+        const availableStems = Object.keys(labelMap);
+        const matchedStems = wantedStems.filter((s) => Object.prototype.hasOwnProperty.call(labelMap, s));
+        const targetStems = matchedStems.length > 0 ? matchedStems : availableStems;
+
+        if (!targetStems.length) {
+            throw new Error('Không tìm thấy dữ liệu mẫu KITTI đóng gói sẵn.');
+        }
+
+        const labelFiles: File[] = [];
+        const calibFiles: File[] = [];
+        for (const stem of targetStems) {
+            if (labelMap[stem]) {
+                labelFiles.push(new File([labelMap[stem]], `${stem}.txt`, { type: 'text/plain' }));
+            }
+            if (calibMap[stem]) {
+                calibFiles.push(new File([calibMap[stem]], `${stem}.txt`, { type: 'text/plain' }));
+            }
+        }
+
+        if (calibFiles.length > 0) {
+            await this.ingestCalibFiles(calibFiles, currentStem);
+        }
+        await this.ingestReferenceLabelFiles(labelFiles, currentStem);
+
+        this.snapshot = {
+            ...this.snapshot,
+            notice: `Đã nạp bộ nhãn mẫu KITTI có sẵn (${labelFiles.length} frame, kèm calib chuẩn).`,
+        };
+        this.emit();
+        return labelFiles.length;
+    }
 }
 
 export const m44Store = new M44Store();

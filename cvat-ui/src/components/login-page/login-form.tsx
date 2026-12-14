@@ -12,7 +12,7 @@ import Input from 'antd/lib/input';
 import { Col, Row } from 'antd/lib/grid';
 import Title from 'antd/lib/typography/Title';
 import Text from 'antd/lib/typography/Text';
-import Icon from '@ant-design/icons';
+import Icon, { ExperimentOutlined } from '@ant-design/icons';
 import {
     BackArrowIcon, ClearIcon,
 } from 'icons';
@@ -181,6 +181,30 @@ function LoginFormComponent(props: Props): JSX.Element {
                     ))
                 }
             </Form>
+            <div className='cvat-m44-login-demo-box'>
+                <div className='cvat-m44-login-demo-header'>
+                    <span className='cvat-m44-login-demo-badge'>T052 · M44</span>
+                    <Text strong>Trải nghiệm nhanh Công cụ Kiểm tra Cuboid 2D–3D</Text>
+                </div>
+                <Text type='secondary' className='cvat-m44-login-demo-desc'>
+                    Vào sẵn Task mẫu KITTI 10 frame (tài khoản khách <code>m44demo</code>). Mở Job 3D → bấm{' '}
+                    <strong>Kiểm tra M44</strong> → bấm <strong>Nạp mẫu có sẵn</strong> để test ngay.
+                </Text>
+                <Button
+                    type='primary'
+                    icon={<ExperimentOutlined />}
+                    loading={fetching}
+                    className='cvat-m44-login-demo-btn'
+                    onClick={() => {
+                        onSubmit({
+                            credential: 'm44demo',
+                            password: 'KittiQc#2026!',
+                        });
+                    }}
+                >
+                    Dùng thử Demo M44 (1 chạm)
+                </Button>
+            </div>
         </div>
     );
 }

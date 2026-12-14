@@ -50,6 +50,7 @@ function ContextImage(props: Props): JSX.Element {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const calibInputRef = useRef<HTMLInputElement>(null);
     const projectedCuboidsRef = useRef<M44ProjectedCuboid[]>([]);
+    const frameStemRef = useRef<string>('');
 
     const {
         job,
@@ -71,6 +72,7 @@ function ContextImage(props: Props): JSX.Element {
     const frameIndex = frame + defaultFrameOffset;
     const is3D = job.dimension === DimensionType.DIMENSION_3D;
     const frameStem = extractKittiFrameStem(frameFilename);
+    frameStemRef.current = frameStem;
 
     const [contextImageData, setContextImageData] = useState<Record<string, ImageBitmap>>({});
     const [fetching, setFetching] = useState<boolean>(false);
@@ -90,34 +92,58 @@ function ContextImage(props: Props): JSX.Element {
 
     useEffect(() => {
         let unmounted = false;
-        const promise = job.frames.contextImage(frameIndex);
-        setFetching(true);
-        promise.then((imageBitmaps: Record<string, ImageBitmap>) => {
-            if (!unmounted) {
-                setContextImageData(imageBitmaps);
-                if (is3D && defaultFrameOffset === 0 && frameStem) {
-                    m44Store.registerContextBitmaps(frameStem, imageBitmaps);
+        let retryTimer: number | null = null;
+        let attempt = 0;
+
+        const loadContextImages = (): void => {
+            if (unmounted) return;
+            setHasError(false);
+            setFetching(true);
+            job.frames.contextImage(frameIndex).then((imageBitmaps: Record<string, ImageBitmap>) => {
+                if (!unmounted) {
+                    setHasError(false);
+                    setContextImageData(imageBitmaps);
+                    setFetching(false);
+                    const stem = frameStemRef.current;
+                    if (is3D && defaultFrameOffset === 0 && stem) {
+                        m44Store.registerContextBitmaps(stem, imageBitmaps);
+                    }
                 }
-            }
-        }).catch((error: any) => {
-            if (!unmounted) {
+            }).catch((error: any) => {
+                if (unmounted) return;
+                // cvat-core rejects with the numeric frame ID when another caller
+                // supersedes latestContextImagesRequest (e.g. background task scan).
+                // Retry instead of permanently locking ContextImage on "No data".
+                if (typeof error === 'number' && attempt < 5) {
+                    attempt += 1;
+                    retryTimer = window.setTimeout(loadContextImages, 150 * attempt);
+                    return;
+                }
                 setHasError(true);
+                setFetching(false);
                 notification.error({
                     message: `Could not fetch context images. Frame: ${frameIndex}`,
-                    description: error.toString(),
+                    description: error?.toString?.() ?? String(error),
                 });
-            }
-        }).finally(() => {
-            if (!unmounted) {
-                setFetching(false);
-            }
-        });
+            });
+        };
+
+        loadContextImages();
 
         return () => {
-            setContextImageData({});
             unmounted = true;
+            if (retryTimer !== null) {
+                window.clearTimeout(retryTimer);
+            }
+            setContextImageData({});
         };
-    }, [frameIndex, frameStem, defaultFrameOffset, is3D, job]);
+    }, [frameIndex, defaultFrameOffset, is3D, job]);
+
+    useEffect(() => {
+        if (is3D && defaultFrameOffset === 0 && frameStem && Object.keys(contextImageData).length > 0) {
+            m44Store.registerContextBitmaps(frameStem, contextImageData);
+        }
+    }, [is3D, defaultFrameOffset, frameStem, contextImageData]);
 
     useEffect(() => {
         projectedCuboidsRef.current = [];

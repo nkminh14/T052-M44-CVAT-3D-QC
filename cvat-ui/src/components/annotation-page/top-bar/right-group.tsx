@@ -6,6 +6,7 @@
 import React, { useEffect, useCallback } from 'react';
 import { Col } from 'antd/lib/grid';
 import Icon, { CheckCircleOutlined, InfoCircleOutlined } from '@ant-design/icons';
+import Tooltip from 'antd/lib/tooltip';
 import Select from 'antd/lib/select';
 import Button from 'antd/lib/button';
 import Modal from 'antd/lib/modal';
@@ -17,7 +18,7 @@ import {
     DimensionType, Job, JobStage, JobState,
 } from 'cvat-core-wrapper';
 import { Workspace } from 'reducers';
-import { m44Store } from 'utils/m44-store';
+import { m44Store, useM44StoreSnapshot } from 'utils/m44-store';
 
 import MDEditor from '@uiw/react-md-editor';
 import rehypeSanitize from 'rehype-sanitize';
@@ -44,6 +45,8 @@ function RightGroup(props: Props): JSX.Element {
     } = props;
 
     const filters = annotationFilters.length;
+    const m44Snap = useM44StoreSnapshot();
+    const m44Armed = m44Snap.hasRunCheck || m44Snap.indexedFrameCount.labels > 0;
 
     const openGuide = useCallback(() => {
         const PADDING = Math.min(window.screen.availHeight, window.screen.availWidth) * 0.4;
@@ -135,16 +138,20 @@ function RightGroup(props: Props): JSX.Element {
                 </Button>
             )}
             { jobInstance.dimension === DimensionType.DIMENSION_3D && (
-                <Button
-                    type='link'
-                    className='cvat-annotation-header-m44-button cvat-annotation-header-button'
-                    onClick={(): void => {
-                        m44Store.triggerCheck();
-                    }}
-                >
-                    <CheckCircleOutlined />
-                    Kiểm tra M44
-                </Button>
+                <Tooltip title='Mở công cụ đối chiếu 2D–3D M44 (Nhóm T052)'>
+                    <Button
+                        type='link'
+                        className={`cvat-annotation-header-m44-button cvat-annotation-header-button ${m44Armed ?
+                            'm44-armed' : ''
+                        }`}
+                        onClick={(): void => {
+                            m44Store.triggerCheck();
+                        }}
+                    >
+                        <CheckCircleOutlined />
+                        Kiểm tra M44
+                    </Button>
+                </Tooltip>
             )}
             <Button
                 type='link'

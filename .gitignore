@@ -81,3 +81,8 @@ cvat-ui/dist
 **/!.yarn/releases
 **/!.yarn/sdks
 **/!.yarn/versions
+
+# Heavy local datasets and Office temp lockfiles
+M44_du_lieu_hien_co_2026-12-13.zip
+M44_du_lieu_hien_co_2026-12-13/
+~$*

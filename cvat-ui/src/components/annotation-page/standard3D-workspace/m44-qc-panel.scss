@@ -8,6 +8,19 @@
     .ant-btn-link.cvat-annotation-header-button.cvat-annotation-header-m44-button {
         width: auto;
         padding: 0 8px;
+
+        &.m44-armed {
+            color: #165941;
+
+            > span:not([role='img']) {
+                font-weight: 600;
+            }
+
+            &:hover,
+            &:focus {
+                color: #1e7a58;
+            }
+        }
     }
 }
 
@@ -688,9 +701,46 @@
 }
 
 .cvat-m44-empty-state {
-    padding: 18px 12px;
-    border: 1px dashed #d9d9d9;
-    border-radius: 3px;
-    background: #fafafa;
-    text-align: center;
+    padding: 16px 14px;
+    border: 1px dashed #b7d7c8;
+    border-radius: 6px;
+    background: #f4faf7;
+}
+
+.cvat-m44-quickstart-card {
+    text-align: left;
+    max-width: 520px;
+    margin: 0 auto;
+}
+
+.cvat-m44-quickstart-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: #165941;
+    margin-bottom: 8px;
+}
+
+.cvat-m44-quickstart-steps {
+    margin: 0 0 12px 0;
+    padding-left: 18px;
+    line-height: 1.55;
+    color: #262626;
+
+    li + li {
+        margin-top: 4px;
+    }
+
+    code {
+        background: rgba(22, 89, 65, 0.08);
+        padding: 1px 4px;
+        border-radius: 3px;
+        font-size: 11px;
+    }
+}
+
+.cvat-m44-quickstart-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
 }

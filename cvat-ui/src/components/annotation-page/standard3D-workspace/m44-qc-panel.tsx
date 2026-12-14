@@ -7,7 +7,6 @@ import React, {
 } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import Button from 'antd/lib/button';
-import Empty from 'antd/lib/empty';
 import Radio from 'antd/lib/radio';
 import Select from 'antd/lib/select';
 import Spin from 'antd/lib/spin';
@@ -29,6 +28,7 @@ import {
     PlusOutlined,
     RightOutlined,
     SyncOutlined,
+    ThunderboltOutlined,
     ToolOutlined,
     UpOutlined,
     UploadOutlined,
@@ -198,6 +198,7 @@ export default function M44QCPanel(): JSX.Element | null {
     const [scanningProgress, setScanningProgress] = useState<{ done: number; total: number } | null>(null);
     const [otherFrameReports, setOtherFrameReports] = useState<Record<number, M44FrameReport>>({});
     const [manualScanSeq, setManualScanSeq] = useState<number>(0);
+    const [loadingDemo, setLoadingDemo] = useState<boolean>(false);
     const [dragOffset, setDragOffset] = useState<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
 
     const [resolvedFrame, setResolvedFrame] = useState<M44ResolvedFrameData>({
@@ -420,20 +421,29 @@ export default function M44QCPanel(): JSX.Element | null {
 
     useEffect(() => {
         let cancelled = false;
-        if (jobInstance && relatedFiles > 0 && frameStem) {
-            jobInstance.frames.contextImage(frameNumber)
-                .then((bitmaps: Record<string, ImageBitmap>) => {
-                    if (!cancelled && bitmaps && Object.keys(bitmaps).length > 0) {
-                        fetchedContextStemsRef.current.add(frameStem);
-                        m44Store.registerContextBitmaps(frameStem, bitmaps);
-                    }
-                })
-                .catch(() => {
-                    // Handled by ContextImage
-                });
+        let timerId: number | null = null;
+        if (jobInstance && relatedFiles > 0 && frameStem && !fetchedContextStemsRef.current.has(frameStem)) {
+            // Defer slightly so the primary ContextImage view completes first without
+            // racing cvat-core's shared latestContextImagesRequest slot.
+            timerId = window.setTimeout(() => {
+                if (cancelled) return;
+                jobInstance.frames.contextImage(frameNumber)
+                    .then((bitmaps: Record<string, ImageBitmap>) => {
+                        if (!cancelled && bitmaps && Object.keys(bitmaps).length > 0) {
+                            fetchedContextStemsRef.current.add(frameStem);
+                            m44Store.registerContextBitmaps(frameStem, bitmaps);
+                        }
+                    })
+                    .catch(() => {
+                        // Handled by ContextImage
+                    });
+            }, 600);
         }
         return () => {
             cancelled = true;
+            if (timerId !== null) {
+                window.clearTimeout(timerId);
+            }
         };
     }, [jobInstance, frameNumber, relatedFiles, frameStem]);
 
@@ -534,6 +544,11 @@ export default function M44QCPanel(): JSX.Element | null {
 
         let cancelled = false;
         const scanOtherFrames = async (): Promise<void> => {
+            // Allow the active frame's ContextImage view to finish loading before
+            // background scanning calls jobInstance.frames.contextImage on other frames.
+            await new Promise((resolve) => window.setTimeout(resolve, 700));
+            if (cancelled) return;
+
             const others = allFrameDescriptors.filter((fd) => fd.frameNumber !== frameNumber);
             if (!others.length) {
                 setOtherFrameReports({});
@@ -983,6 +998,22 @@ export default function M44QCPanel(): JSX.Element | null {
         setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, [fullTaskReport, jobInstance]);
 
+    const handleLoadBundledDemo = useCallback(async (): Promise<void> => {
+        if (loadingDemo) return;
+        setLoadingDemo(true);
+        try {
+            const stems = allFrameDescriptors.map((fd) => fd.stem).filter(Boolean);
+            await m44Store.loadBundledDemoDataset(stems, frameStem);
+            setManualScanSeq((v) => v + 1);
+        } catch (err: unknown) {
+            m44Store.setNotice(
+                err instanceof Error ? err.message : 'Không thể nạp bộ mẫu KITTI đóng gói sẵn.',
+            );
+        } finally {
+            setLoadingDemo(false);
+        }
+    }, [loadingDemo, allFrameDescriptors, frameStem]);
+
     if (!snap.panelOpen) {
         return null;
     }
@@ -1234,7 +1265,7 @@ export default function M44QCPanel(): JSX.Element | null {
                             <span className='cvat-m44-toolbar-label'>Mẫu:</span>
                             <Button
                                 size='small'
-                                type={snap.indexedFrameCount.labels === 0 ? 'primary' : 'default'}
+                                type={snap.indexedFrameCount.labels === 0 ? 'default' : 'default'}
                                 icon={<UploadOutlined />}
                                 onClick={() => refLabelInputRef.current?.click()}
                             >
@@ -1247,6 +1278,17 @@ export default function M44QCPanel(): JSX.Element | null {
                             >
                                 Thư mục
                             </Button>
+                            <CVATTooltip title='Nạp nhanh bộ nhãn mẫu KITTI & calib có sẵn để test ngay'>
+                                <Button
+                                    size='small'
+                                    type={snap.indexedFrameCount.labels === 0 ? 'primary' : 'default'}
+                                    icon={<ThunderboltOutlined />}
+                                    loading={loadingDemo}
+                                    onClick={handleLoadBundledDemo}
+                                >
+                                    Mẫu có sẵn
+                                </Button>
+                            </CVATTooltip>
                             <span className='cvat-m44-toolbar-status'>
                                 {`${snap.indexedFrameCount.labels}f`}
                             </span>
@@ -1995,10 +2037,38 @@ export default function M44QCPanel(): JSX.Element | null {
                             </>
                         ) : (
                             <div className='cvat-m44-empty-state'>
-                                <Empty
-                                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                                    description='Chưa nạp dữ liệu nhãn mẫu (label_2). Chọn ".zip / .txt" hoặc "Thư mục" để đối chiếu toàn Task.'
-                                />
+                                <div className='cvat-m44-quickstart-card'>
+                                    <div className='cvat-m44-quickstart-title'>
+                                        Kiểm tra nhanh nhất quán 2D–3D với M44 (T052)
+                                    </div>
+                                    <ol className='cvat-m44-quickstart-steps'>
+                                        <li>
+                                            Bấm <strong>Nạp mẫu KITTI có sẵn</strong> bên dưới (hoặc tự chọn tệp <code>.zip / .txt</code> / <code>Thư mục</code>).
+                                        </li>
+                                        <li>
+                                            Hệ thống tự đối chiếu toàn bộ frame, đánh dấu hộp lệch &amp; vẽ khung đối chiếu trực tiếp lên ảnh Camera 2D.
+                                        </li>
+                                        <li>
+                                            Nhấp vào dòng cảnh báo bất kỳ để nhảy thẳng tới hộp lỗi trên LiDAR, kéo chỉnh xem <strong>Live HUD</strong> đổi từ Đỏ → Xanh lá.
+                                        </li>
+                                    </ol>
+                                    <div className='cvat-m44-quickstart-actions'>
+                                        <Button
+                                            type='primary'
+                                            icon={<ThunderboltOutlined />}
+                                            loading={loadingDemo}
+                                            onClick={handleLoadBundledDemo}
+                                        >
+                                            Nạp mẫu KITTI có sẵn (1 chạm)
+                                        </Button>
+                                        <Button
+                                            icon={<UploadOutlined />}
+                                            onClick={() => refLabelInputRef.current?.click()}
+                                        >
+                                            Tải lên .zip / .txt riêng
+                                        </Button>
+                                    </div>
+                                </div>
                             </div>
                         )}
                     </div>

@@ -175,7 +175,8 @@ $social-google-background: #4286f5;
     border-radius: $border-radius-base;
     background: $background-color-1;
     padding: $grid-unit-size * 6;
-    height: $grid-unit-size * 87;
+    min-height: $grid-unit-size * 87;
+    height: auto;
 
     .cvat-credentials-form-item {
         height: $grid-unit-size * 9.5;
@@ -341,5 +342,58 @@ $social-google-background: #4286f5;
         @extend .cvat-signing-form;
 
         height: $grid-unit-size * 76;
+    }
+}
+
+.cvat-m44-login-demo-box {
+    margin-top: $grid-unit-size * 2;
+    padding: $grid-unit-size * 2;
+    border-radius: $border-radius-base;
+    border: 1px solid #b7d7c8;
+    background: #f4faf7;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.cvat-m44-login-demo-header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.cvat-m44-login-demo-badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: #165941;
+    color: #ffffff;
+    letter-spacing: 0.03em;
+}
+
+.cvat-m44-login-demo-desc {
+    font-size: 12.5px;
+    line-height: 1.45;
+
+    code {
+        background: rgba(22, 89, 65, 0.09);
+        padding: 1px 4px;
+        border-radius: 3px;
+    }
+}
+
+.cvat-m44-login-demo-btn {
+    width: 100%;
+    height: 38px;
+    font-weight: 600;
+    background: linear-gradient(135deg, #165941 0%, #1e7a58 100%);
+    border-color: #14503a;
+
+    &:hover,
+    &:focus {
+        background: linear-gradient(135deg, #1a694d 0%, #248f67 100%);
+        border-color: #165941;
     }
 }

@@ -151,12 +151,23 @@ cd T052-M44-CVAT-3D-QC
 
 **Bước 2 — Build giao diện `cvat_ui` tích hợp M44 và khởi chạy cụm dịch vụ CVAT:**
 
-Cách nhanh nhất (dùng image backend chính thức `cvat/server:v2.74.1` và chỉ build lại giao diện `cvat_ui` chứa M44, tiết kiệm thời gian build backend):
+Cách nhanh nhất (dùng image backend chính thức `cvat/server:v2.74.1` làm base để đè 5 file tùy chỉnh từ `Dockerfile.server`, đồng thời build lại giao diện `cvat_ui` chứa M44):
 ```bash
+docker pull cvat/server:v2.74.1
+docker tag cvat/server:v2.74.1 cvat/server:v2.74.1-base
+docker build -f Dockerfile.server -t cvat/server:v2.74.1 .
 docker build -f Dockerfile.ui -t cvat/ui:v2.74.1 .
 docker compose -f docker-compose.yml up -d
 ```
 *(Hoặc nếu muốn build toàn bộ cả server lẫn UI từ mã nguồn: `docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build`).*
+
+**Triển khai Web Demo công khai qua Cloudflare Tunnel (nhánh `deploy`):**
+- Web Demo trực tuyến: **`https://m44cvat3d.id.vn`** (hỗ trợ nút **“Dùng thử Demo M44 (1 chạm)”** trên trang đăng nhập và nút **“Nạp mẫu KITTI có sẵn (1 chạm)”** bên trong bảng M44).
+- Khi chạy qua Cloudflare Tunnel (`cloudflared`), chạy kèm [`docker-compose.tunnel.yml`](./docker-compose.tunnel.yml) để giữ header `X-Forwarded-Proto: https` và tắt nén gzip cho chunk dữ liệu 3D `206 Partial Content`:
+```bash
+CVAT_HOST=m44cvat3d.id.vn docker compose -f docker-compose.yml -f docker-compose.tunnel.yml up -d
+```
+*(Ghi chú dữ liệu: gói dữ liệu đầy đủ `M44_du_lieu_hien_co_2026-12-13` (~596 MB / file nén `.zip` ~422 MB) vượt giới hạn 100 MB/tệp của GitHub nên được lưu trữ ngoài repo; repo giữ sẵn bộ dữ liệu mẫu nhẹ tại [`m44_data/`](./m44_data/) và preset JSON tích hợp sẵn tại [`cvat-ui/src/utils/m44-demo-preset.json`](./cvat-ui/src/utils/m44-demo-preset.json)).*
 
 **Bước 3 — Tạo tài khoản quản trị viên (chỉ cần làm ở lần chạy đầu tiên):**
 ```bash
